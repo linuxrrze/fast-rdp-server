@@ -3253,6 +3253,54 @@ static BOOL is_sha256_hex(const char* s)
 	return TRUE;
 }
 
+/* freerdp-proxy 3.34 aborts a front client whose connection sequence is not finished
+ * [Server] HandshakeTimeout ms (default 30000, 0 = off) after it connected. The sequence
+ * ends only when PostConnect returns, and fastrdp_fetch_target() waits for the broker in
+ * there: the MFA push, the desktop picker and the session start count against that limit.
+ * Read from the ini (not proxyConfig::ServerHandshakeTimeout) so the module builds against
+ * older FreeRDP too; warn once per process, a changed proxy.ini survives upgrades
+ * (fastrdp-defaults(8)) without the key fastrdp now ships. */
+#define HANDSHAKE_TIMEOUT_DEFAULT_MS 30000ul /* pf_config.c PROXY_DEFAULT_HANDSHAKE_TIMEOUT_MS */
+
+static void handshake_timeout_check(const proxyData* pdata, long broker_timeout_s)
+{
+	static int warned;
+	int major = 0;
+	int minor = 0;
+	int revision = 0;
+	freerdp_get_version(&major, &minor, &revision);
+	if (major < 3 || (major == 3 && minor < 34))
+		return; /* no handshake timeout before 3.34 */
+
+	unsigned long limit_ms = HANDSHAKE_TIMEOUT_DEFAULT_MS;
+	const char* v = pf_config_get(pdata->config, "Server", "HandshakeTimeout");
+	if (v && *v)
+	{
+		char* end = NULL;
+		errno = 0;
+		const unsigned long parsed = strtoul(v, &end, 10);
+		if (errno != 0 || end == v || *end != '\0')
+			return; /* the proxy refused to start with such a value */
+		limit_ms = parsed;
+	}
+	if (limit_ms == 0)
+		return;
+
+	/* the picker grows the wait by up to WS_PICKER_MAX_TIMEOUT + WS_PICKER_GRACE_S */
+	const unsigned long need_ms =
+	    ((unsigned long)broker_timeout_s + WS_PICKER_MAX_TIMEOUT + WS_PICKER_GRACE_S) * 1000ul;
+	if (limit_ms >= need_ms)
+		return;
+	if (__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
+		return;
+	WLog_ERR(TAG,
+	         "[%s] proxy.ini [Server] HandshakeTimeout is %lu ms but a login may wait up to %lu "
+	         "ms for the broker ([FastRDP] Timeout, desktop picker): freerdp-proxy drops logins "
+	         "that take longer than %lu ms. Set HandshakeTimeout to at least %lu (fastrdp's "
+	         "default: [FastRDP] Timeout + 120 s), or 0",
+	         pdata->session_id, limit_ms, need_ms, limit_ms, need_ms);
+}
+
 static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* param)
 {
 	proxyFetchTargetEventInfo* ev = (proxyFetchTargetEventInfo*)param;
@@ -3393,6 +3441,7 @@ static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* pa
 	long timeout = strtol(config_str(pdata, "Timeout", "180"), NULL, 10);
 	if (timeout <= 0 || timeout > 600)
 		timeout = DEFAULT_TIMEOUT_S;
+	handshake_timeout_check(pdata, timeout);
 	const brokerCallResult called =
 	    broker_call(config_str(pdata, "BrokerSocket", DEFAULT_SOCKET), req, (int)timeout, pdata,
 	                screen, &reply);

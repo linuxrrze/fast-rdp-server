@@ -167,7 +167,8 @@ fastrdp_mfa_code_failure_window: 900   # field stays closed, web approval only (
 # MFA push (privacyIDEA push_timeout 60) or web approval (fastrdp_mfa_web_approval_timeout
 # 90) plus the session start (broker session_start_timeout 90; slow GNOME/Plasma starts).
 # With web approval at least fastrdp_mfa_web_approval_timeout + 90 (checked). Here, not in
-# role freerdp_proxy: the common checks compare them.
+# role freerdp_proxy: the common checks compare them. proxy.ini [Server] HandshakeTimeout
+# (FreeRDP 3.34+) follows it: this + 120 s, so the wait never outlasts the handshake.
 fastrdp_proxy_broker_timeout: 180
 
 # ---------------------------------------------------------------- web access

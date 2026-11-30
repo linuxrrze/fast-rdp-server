@@ -1,4 +1,4 @@
-# Patches for FreeRDP 3.33.1
+# Patches for FreeRDP 3.34.0
 
 Applied by `third_party/fetch.sh freerdp` (series: `series`) to the release tarball
 listed in `third_party/sources.yml`. Built by `third_party/build-freerdp.sh` into
@@ -56,7 +56,7 @@ tests/proxy-e2e/run_smartcard.sh` (4 checks). With the unpatched client PKINIT a
 for the truncated `slotid=` and the logon check fails. The default variant through
 p11-kit must pass both with and without the patch.
 
-**Status upstream.** Present on FreeRDP master (`bf05ae7`, 2026-10-19). The
+**Status upstream.** Still present in 3.34.0. The
 pull request text is in [docs/upstream.md §1](../../docs/upstream.md); it has not
 been submitted.
 
@@ -109,7 +109,7 @@ reach `peer->RemoteCredentials`; the fastrdp module refuses them unless
 the client's message. Without the patch the client sees the connection close and the
 checks fail (checked against an unpatched 3.32.2 build: `run.sh` 29/30, `run_nla.sh` 6/11).
 
-**Status upstream.** Still present in 3.33.1. Not submitted ([docs/upstream.md](../../docs/upstream.md)).
+**Status upstream.** Still present in 3.34.0. Not submitted ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release answers the request without dropping the connection.
 
@@ -143,7 +143,7 @@ Malformed `supplementalCreds` are still refused.
 **Regression test.** `tests/proxy-e2e/run_nla.sh` (local MIT KDC): the "RCG accepted"
 checks.
 
-**Status upstream.** Still present in 3.33.1. Not submitted.
+**Status upstream.** Still present in 3.34.0. Not submitted.
 
 **Drop it when** a FreeRDP release parses TSRemoteGuardCreds without `supplementalCreds`.
 
@@ -191,7 +191,7 @@ as before.
 through a proxy with the `FASTRDP$` entries; unpatched, the same login fails with the
 field report's error (19/22 instead of 22/22).
 
-**Status upstream.** Still present on FreeRDP master (2026-10-21). Not submitted
+**Status upstream.** Still present in 3.34.0. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release gets the U2U TGT from the account that owns the
@@ -292,7 +292,7 @@ front.
 faking one needs a back-end that breaks the rule. `tests/proxy-e2e/run.sh` (39/39 against
 3.32.2-5) shows that forwarding is otherwise unchanged.
 
-**Status upstream.** Still present in 3.33.1. Not submitted
+**Status upstream.** Still present in 3.34.0. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release checks the front client's capability before forwarding.
@@ -355,7 +355,7 @@ suite passes either way. The reactivation (proxy I, 3.32.2-8): no tpkt "got 0" w
 and no failed `transport_check_fds` in the proxy log; with the 3.32.2-7 version of the
 patch that check fails.
 
-**Status upstream.** Still present in 3.33.1. Not submitted
+**Status upstream.** Still present in 3.34.0. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** FreeRDP processes PDUs read during `PostConnect` as input (or offers
@@ -410,7 +410,7 @@ broker A, back-end connection closed); without the patch the proxy disconnects a
 two checks fail. During the desktop picker: closed at once, not denied, login abandoned
 (same with and without the patch).
 
-**Status upstream.** Still present in 3.33.1. Not submitted
+**Status upstream.** Still present in 3.34.0. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** FreeRDP's server answers the Shutdown Request with Shutdown Request
@@ -454,7 +454,7 @@ stream header and each line's arrival. Both lines must arrive within a second, w
 buffer when the process dies. Before this the harness was run here only with a
 stand-in program (no WinPR build), which failed without the flush and passed with it.
 
-**Status upstream.** Present in 3.33.1. Not submitted
+**Status upstream.** Still present in 3.34.0. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** the journald appender flushes after each message (or makes its stream

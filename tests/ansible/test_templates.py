@@ -2243,6 +2243,8 @@ class PackagedDefaults(unittest.TestCase):
         self.assertEqual(cp["Server"]["Port"], "3389")
         self.assertEqual(cp["Plugins"]["Required"], "fastrdp")
         self.assertEqual(cp["FastRDP"]["AllowTls"], "true")
+        # FreeRDP 3.34 counts the module's broker wait against the handshake timeout
+        self.assertEqual(int(cp["Server"]["HandshakeTimeout"]), (int(cp["FastRDP"]["Timeout"]) + 120) * 1000)
         gfx = tomllib.loads((d / "fastrdp-session/etc/xrdp/gfx.toml").read_text())
         self.assertEqual(gfx["codec"]["h264_encoder"], "x264")
         nft = (d / "fastrdp-server/etc/nftables.d/fastrdp.nft").read_text()

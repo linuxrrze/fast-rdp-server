@@ -9,7 +9,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
-| FreeRDP | 3.33.1 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
+| FreeRDP | 3.34.0 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
 | xrdp | 0.10.6.1 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
@@ -202,6 +202,16 @@ message, backlog A4): `fetch.sh` applies 0001–0008 and 0010 to the 3.33.1 tarb
 (no WinPR build; no root or user namespaces for the real socket path): it fails without
 a flush and passes with one. Build, `run_journald.sh` against the real build and the
 other e2e suites: CI only.
+
+2026-11-30, `3.34.0-1` (new upstream release; its advisories are not published yet): the
+tarball's sha256 matches upstream's published checksum; `fetch.sh` applies the whole
+series with `--fuzz=0` after 0005 was refreshed (its `sspi.h` hunk needed fuzz 2 next to
+the new `SECPKG_ATTR_WINPR_TSPKG_CONTEXT` 1201; same changed lines). The proxy now aborts
+a client that has not finished connecting within `[Server] HandshakeTimeout` (default
+30 s), and the module's broker wait happens before that point: `proxy.ini` sets it to
+`[FastRDP] Timeout` + 120 s, the module logs an error when it is shorter, and `run.sh`
+checks both sides of it (proxies L and M). Build and all e2e suites: CI only (no local
+build).
 
 Not tested here: installing the packages and running them on a real host, and the
 Ansible build path on a real host. CI covers clean-container builds.

@@ -99,6 +99,13 @@ mkproxy i 23398 f.sock '127.0.0.0/8' deny WaitingScreenReactivate=true
 mkproxy j 23399 j.sock '127.0.0.0/8' deny
 mkproxy k 23400 j.sock '127.0.0.0/8' deny "WaitingScreenGfx=false
 LogonNotify=false"
+# FreeRDP 3.34's handshake timeout ([Server] HandshakeTimeout) runs until PostConnect returns,
+# which is after the module's broker wait. Own fake broker (l.log), its targets a closed port:
+# L allows 2.5 s, less than the 8 s MFA push of 'pushwait'; M 12 s, more
+mkproxy l 23401 l.sock '127.0.0.0/8' deny WaitingScreen=false
+mkproxy m 23402 l.sock '127.0.0.0/8' deny WaitingScreen=false
+sed -i 's/^Port=23401$/&\nHandshakeTimeout=2500/' l.ini
+sed -i 's/^Port=23402$/&\nHandshakeTimeout=12000/' m.ini
 # proxy B is proxy A's back-end and presents cert.pem: its fingerprint goes into the targets
 E2E_CERT_SHA256=$(openssl x509 -in cert.pem -outform DER | sha256sum | cut -d' ' -f1)
 export E2E_CERT_SHA256
@@ -108,6 +115,7 @@ python3 "$HERE/fake_broker.py" a.sock a.log 23390 > a.out 2>&1 &
 python3 "$HERE/fake_broker.py" b.sock b.log 23391 > b.out 2>&1 &
 python3 "$HERE/fake_broker.py" f.sock f.log 23390 > f.out 2>&1 &
 python3 "$HERE/fake_broker.py" j.sock j.log 23390 > j.out 2>&1 &
+python3 "$HERE/fake_broker.py" l.sock l.log 1 > l.out 2>&1 &
 # connection state transitions (core.rdp DEBUG) show whether multitransport was offered
 WLOG_FILTER="com.freerdp.core.rdp:DEBUG" LD_PRELOAD="$W/shim.so" "$PROXY" a.ini > proxy-a.log 2>&1 &
 LD_PRELOAD="$W/shim.so" "$PROXY" b.ini > proxy-b.log 2>&1 &
@@ -118,13 +126,14 @@ LD_PRELOAD="$W/shim.so" "$PROXY" f.ini > proxy-f.log 2>&1 &
 LD_PRELOAD="$W/shim.so" "$PROXY" g.ini > proxy-g.log 2>&1 &
 (umask 022 && LD_PRELOAD="$W/shim.so" exec "$PROXY" h.ini > proxy-h.log 2>&1) &
 LD_PRELOAD="$W/shim.so" "$PROXY" i.ini > proxy-i.log 2>&1 &
-for p in j k; do LD_PRELOAD="$W/shim.so" "$PROXY" $p.ini > proxy-$p.log 2>&1 & done
-for _ in $(seq 50); do grep -q ready a.out b.out f.out j.out 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23390) 2>/dev/null &&
+for p in j k l m; do LD_PRELOAD="$W/shim.so" "$PROXY" $p.ini > proxy-$p.log 2>&1 & done
+for _ in $(seq 50); do grep -q ready a.out b.out f.out j.out l.out 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23390) 2>/dev/null &&
     (exec 3<>/dev/tcp/127.0.0.1/23399) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23400) 2>/dev/null &&
     (exec 3<>/dev/tcp/127.0.0.1/23392) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23393) 2>/dev/null &&
     (exec 3<>/dev/tcp/127.0.0.1/23394) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23395) 2>/dev/null &&
     (exec 3<>/dev/tcp/127.0.0.1/23396) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23397) 2>/dev/null &&
-    (exec 3<>/dev/tcp/127.0.0.1/23398) 2>/dev/null && break; sleep 0.2; done
+    (exec 3<>/dev/tcp/127.0.0.1/23398) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/23401) 2>/dev/null &&
+    (exec 3<>/dev/tcp/127.0.0.1/23402) 2>/dev/null && break; sleep 0.2; done
 
 E2E_CLIENT_ADDRESS=203.0.113.7 timeout 20 ./client 127.0.0.1 23389 alice good fastrdp:gnome >/dev/null 2>&1 || true
 timeout 20 ./client 127.0.0.1 23389 mallory bad "" > mallory.out 2>&1 || true
@@ -158,6 +167,10 @@ E2E_REMOTE_GUARD=1 timeout 20 ./client 127.0.0.1 23389 rcguser good "" > rcg.out
 timeout 20 ./client 127.0.0.1 23392 outsider good "" > outsider.out 2>&1 || true
 # TLS key log (proxy H): one login that reaches the back-end (proxy B, also over TLS)
 timeout 20 ./client 127.0.0.1 23397 keyloguser good "" > keylog.out 2>&1 || true
+# Handshake timeout (proxies L, M): an MFA push of 8 s, in the background until the checks
+hs=()
+timeout 20 ./client 127.0.0.1 23401 pushwait good "" > hs-short.out 2>&1 & hs+=($!)
+timeout 20 ./client 127.0.0.1 23402 pushwait good "" > hs-long.out 2>&1 & hs+=($!)
 # The user closes the client while the broker waits for an MFA push (fake broker: 8 s).
 # The proxy must drop the broker request at once, not when the broker answers.
 E2E_GIVE_UP_S=1 timeout 20 ./client 127.0.0.1 23389 pushwait good "" > pushwait.out 2>&1 || true
@@ -267,7 +280,7 @@ code codeweb E2E_KEYS=1,2,3,4,5,6 E2E_INPUT_AT_MS=6500 & pids+=($!)
 code codelock E2E_KEYS=6,5,4,3,2,1 E2E_KEYS2=1,2,3,4,5,6 & pids+=($!)
 # proxy A without the waiting screen: no field offered
 E2E_KEEP_S=6 E2E_KEYS=1,2,3,4,5,6 timeout 30 ./client 127.0.0.1 23389 codeoff good "" > codeoff.out 2>&1 & pids+=($!)
-wait "${pids[@]}"
+wait "${pids[@]}" "${hs[@]}"
 sleep 1
 
 fail=0
@@ -631,6 +644,23 @@ if grep -q -- "--> CONNECTION_STATE_CAPABILITIES_EXCHANGE_DEMAND_ACTIVE" proxy-a
     echo "ok   no multitransport offered (no UDP listener): no Initiate Multitransport Request"
 else
     echo "FAIL multitransport offered although the proxy has no UDP listener"; fail=1
+fi
+# [Server] HandshakeTimeout: FreeRDP 3.34 and later (proxies L, M, fake broker l.log)
+hsv=$("$PROXY" --version 2>/dev/null | sed -n 's/.* version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -1)
+read -r hsmaj hsmin <<< "${hsv:-0 0}"
+if [ "$hsmaj" -gt 3 ] || { [ "$hsmaj" -eq 3 ] && [ "$hsmin" -ge 34 ]; }; then
+    # the shorter wait is proxy L's (closed by the proxy), the longer one proxy M's
+    if python3 - <<'PY'
+import json, sys
+p = sorted((r for r in map(json.loads, open("l.log")) if r["op"] == "pushwait"), key=lambda r: r["waited"])
+sys.exit(0 if len(p) == 2 and p[0]["closed"] and p[0]["waited"] < 5 and not p[1]["closed"] and p[1]["waited"] >= 7.5 else 1)
+PY
+    then echo "ok   HandshakeTimeout: 2.5 s ends an 8 s MFA wait, 12 s lets it finish"
+    else echo "FAIL HandshakeTimeout ($(grep -h pushwait l.log | tr '\n' ' '))"; fail=1; fi
+    logged "... the proxy aborted the slow login" proxy-l.log "did not finish the connection sequence in time"
+    logged "... the module names the setting" proxy-l.log "proxy.ini [Server] HandshakeTimeout is 2500 ms"
+else
+    echo "skip HandshakeTimeout: freerdp-proxy older than 3.34 (${hsv:-unknown version})"
 fi
 if [ $fail -ne 0 ]; then
     echo "--- proxy A log:"; grep -E "fastrdp|ERROR" proxy-a.log | tail -20
