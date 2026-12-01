@@ -1,3 +1,22 @@
+fastrdp-freerdp3 (3.34.0-1) unstable; urgency=medium
+
+  * New upstream release 3.34.0. Its security advisories are not published
+    yet (upstream: "in the coming days").
+  * patches/freerdp: all nine still needed; 0005 refreshed (the sspi.h
+    hunk needed fuzz next to the new SECPKG_ATTR_WINPR_TSPKG_CONTEXT), the
+    others only moved.
+  * Upstream changes the fastrdp proxy module sees: freerdp-proxy aborts a
+    client that has not finished connecting [Server] HandshakeTimeout ms
+    after it connected (default 30000). The connection counts as finished
+    only when PostConnect returns, after the module's broker wait (MFA,
+    desktop picker, session start), so fastrdp's proxy.ini sets it to
+    [FastRDP] Timeout + 120 s and the module logs an error when it is
+    shorter. Routing tokens must be a host name or address (fastrdp takes
+    targets from the broker); the proxy's client keeps its config path
+    below $XDG_RUNTIME_DIR, else the service's private /tmp.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Mon, 30 Nov 2026 21:00:27 +0100
+
 fastrdp-freerdp3 (3.33.1-2) unstable; urgency=medium
 
   * patches/freerdp/0010: WLog's journald appender flushes after each

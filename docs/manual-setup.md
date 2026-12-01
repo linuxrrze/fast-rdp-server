@@ -933,6 +933,10 @@ nothing. NLA logins are not affected. `Timeout` (`fastrdp_proxy_broker_timeout`,
 module's default 180) must cover the MFA push or web approval plus the session start
 ([auth-matrix.md](auth-matrix.md)); a login whose client disconnects while the broker
 still waits (MFA push) is abandoned at once, and the broker stops waiting.
+`[Server] HandshakeTimeout` (FreeRDP 3.34+, milliseconds, 0 = no limit) is how long a
+client may take to finish connecting; the broker wait counts towards it, so it is
+`Timeout` + 120 s (300000 by default). Raise it with `Timeout`: a shorter value drops slow
+logins, and the module logs an error naming the setting.
 `AcceptRemoteGuard` (`fastrdp_accept_remote_guard`, default `false`): with `false`, a
 client that requires Remote Credential Guard (`mstsc /remoteGuard`, GPO "Require Remote
 Credential Guard") gets a negotiation response without REDIRECTED_AUTHENTICATION_MODE_SUPPORTED

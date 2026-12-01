@@ -6,9 +6,9 @@
 # without a YAML library. Bump version, url and sha256 together, then run
 # `third_party/fetch.sh <name> <dir>` to check that the series still applies.
 freerdp:
-  version: 3.33.1
-  url: https://github.com/FreeRDP/FreeRDP/releases/download/3.33.1/freerdp-3.33.1.tar.gz
-  sha256: 4431bbf04d370545cfe2924b9d9f116b95c90c64ff156b2550bbaf82d34e7124
+  version: 3.34.0
+  url: https://github.com/FreeRDP/FreeRDP/releases/download/3.34.0/freerdp-3.34.0.tar.gz
+  sha256: f76bf5dd164b8ed12b6be1763aec5355614d6424aeeefc26812b869c5734b080
   patches: patches/freerdp/series
 xrdp:
   version: 0.10.6.1
