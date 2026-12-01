@@ -167,10 +167,11 @@ E2E_REMOTE_GUARD=1 timeout 20 ./client 127.0.0.1 23389 rcguser good "" > rcg.out
 timeout 20 ./client 127.0.0.1 23392 outsider good "" > outsider.out 2>&1 || true
 # TLS key log (proxy H): one login that reaches the back-end (proxy B, also over TLS)
 timeout 20 ./client 127.0.0.1 23397 keyloguser good "" > keylog.out 2>&1 || true
-# Handshake timeout (proxies L, M): an MFA push of 8 s, in the background until the checks
+# Handshake timeout (proxies L, M): an MFA push of 8 s, in the background until the checks;
+# the clients stay up 11 s (default 4 s would end the long wait from the client side)
 hs=()
-timeout 20 ./client 127.0.0.1 23401 pushwait good "" > hs-short.out 2>&1 & hs+=($!)
-timeout 20 ./client 127.0.0.1 23402 pushwait good "" > hs-long.out 2>&1 & hs+=($!)
+E2E_KEEP_S=11 timeout 20 ./client 127.0.0.1 23401 pushwait good "" > hs-short.out 2>&1 & hs+=($!)
+E2E_KEEP_S=11 timeout 20 ./client 127.0.0.1 23402 pushwait good "" > hs-long.out 2>&1 & hs+=($!)
 # The user closes the client while the broker waits for an MFA push (fake broker: 8 s).
 # The proxy must drop the broker request at once, not when the broker answers.
 E2E_GIVE_UP_S=1 timeout 20 ./client 127.0.0.1 23389 pushwait good "" > pushwait.out 2>&1 || true
