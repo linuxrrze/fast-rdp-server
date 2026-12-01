@@ -34,6 +34,8 @@
  *   frame (the waiting screen) arrived, at the latest 3 s after connecting. Right after
  *   connecting was too soon on loaded CI hosts: the proxy could still be on its way into
  *   the broker wait, and FreeRDP had read the keys before the module drained them.
+ *   E2E_EARLY_AT_MS=N: send them N ms after connecting instead (proxies without a
+ *   waiting screen, where no update comes during the wait).
  * E2E_NUMLOCK=1: a Synchronize event with NumLock on before the keys.
  * E2E_CLICK=+N: at E2E_INPUT_AT_MS, a left click on the picker row N rows below the
  *   selected one (found on the decoded screen: the accent-filled row).
@@ -640,12 +642,14 @@ int main(int argc, char** argv)
 	/* keep the session alive so the proxy reaches post-connect and contacts the back-end */
 	const long connected_ms = elapsed_ms();
 	const char* early_keys = getenv("E2E_EARLY_KEYS");
+	const long early_at = getenv("E2E_EARLY_AT_MS") ? atol(getenv("E2E_EARLY_AT_MS")) : -1;
 	while (ok && elapsed_ms() - connected_ms < keep_ms &&
 	       !freerdp_shall_disconnect_context(inst->context))
 	{
-		if (early_keys && (first_bitmap_ms >= 0 ||
-		                   __atomic_load_n(&gfx_first_frame_ms, __ATOMIC_RELAXED) >= 0 ||
-		                   elapsed_ms() - connected_ms >= 3000))
+		if (early_keys && (early_at >= 0 ? elapsed_ms() - connected_ms >= early_at
+		                                 : (first_bitmap_ms >= 0 ||
+		                                    __atomic_load_n(&gfx_first_frame_ms, __ATOMIC_RELAXED) >= 0 ||
+		                                    elapsed_ms() - connected_ms >= 3000)))
 		{
 			send_keys(inst, early_keys);
 			early_keys = NULL;

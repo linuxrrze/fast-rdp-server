@@ -207,7 +207,7 @@ for _ in $(seq 50); do [ "$(grep -c '"pushwait"' a.log)" -ge 2 ] && break; sleep
 E2E_KEEP_S=7 E2E_REFRESH_AT_MS=1500 E2E_SUPPRESS_AT_MS=2700 timeout 30 ./client 127.0.0.1 23395 pushwait good "" > observe.out 2>&1 || true
 # Proxy G reads nobody's input during the wait (waiting screen off): keys typed then stay
 # unread, which the module reports at the end of the wait
-E2E_KEEP_S=5 E2E_EARLY_KEYS=1,2,3 timeout 30 ./client 127.0.0.1 23396 oldbroker good "" > unread.out 2>&1 || true
+E2E_KEEP_S=5 E2E_EARLY_KEYS=1,2,3 E2E_EARLY_AT_MS=0 timeout 30 ./client 127.0.0.1 23396 oldbroker good "" > unread.out 2>&1 || true
 # Proxy I (WaitingScreenReactivate) during an MFA wait (fake broker: 'reactivate' like
 # 'progress', 3.5 s): Deactivate All and Demand Active before the first panel tile, the
 # panel after it, the login on to the back-end (which reactivates once more)
