@@ -30,7 +30,10 @@
  *   only release top-row N.
  * E2E_KEYS2=LIST, E2E_INPUT2_AT_MS=N: a second batch N ms (default 5000) after connecting
  *   (a code typed again after a wrong one).
- * E2E_EARLY_KEYS=LIST: the same right after connecting (typed during the MFA wait).
+ * E2E_EARLY_KEYS=LIST: the same during the MFA wait: once the first Bitmap Update or GFX
+ *   frame (the waiting screen) arrived, at the latest 3 s after connecting. Right after
+ *   connecting was too soon on loaded CI hosts: the proxy could still be on its way into
+ *   the broker wait, and FreeRDP had read the keys before the module drained them.
  * E2E_NUMLOCK=1: a Synchronize event with NumLock on before the keys.
  * E2E_CLICK=+N: at E2E_INPUT_AT_MS, a left click on the picker row N rows below the
  *   selected one (found on the decoded screen: the accent-filled row).
@@ -636,11 +639,17 @@ int main(int argc, char** argv)
 		       freerdp_get_last_error_name(freerdp_get_last_error(inst->context)));
 	/* keep the session alive so the proxy reaches post-connect and contacts the back-end */
 	const long connected_ms = elapsed_ms();
-	if (ok && getenv("E2E_EARLY_KEYS"))
-		send_keys(inst, getenv("E2E_EARLY_KEYS"));
+	const char* early_keys = getenv("E2E_EARLY_KEYS");
 	while (ok && elapsed_ms() - connected_ms < keep_ms &&
 	       !freerdp_shall_disconnect_context(inst->context))
 	{
+		if (early_keys && (first_bitmap_ms >= 0 ||
+		                   __atomic_load_n(&gfx_first_frame_ms, __ATOMIC_RELAXED) >= 0 ||
+		                   elapsed_ms() - connected_ms >= 3000))
+		{
+			send_keys(inst, early_keys);
+			early_keys = NULL;
+		}
 		if (channel_data && elapsed_ms() - connected_ms >= input_at)
 		{
 			send_channel_data(inst, channel_data);
