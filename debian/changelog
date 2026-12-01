@@ -1,3 +1,30 @@
+fast-rdp-server (0.7.15) unstable; urgency=medium
+
+  * fastrdp-freerdp3 3.34.0-1: FreeRDP 3.34.0 (its security advisories are
+    not published yet). Before it, 3.33.1-1 (fixes for 11 security
+    advisories; patch 0009 dropped, fixed upstream) and 3.33.1-2 (WLog's
+    journald appender flushes after each message, so the proxy's lines
+    are no longer lost when it is killed; backlog A4).
+  * Proxy: freerdp-proxy 3.34 aborts a login that has not finished
+    connecting after [Server] HandshakeTimeout ms (default 30000), and
+    that time includes the module's broker wait (MFA push, desktop picker,
+    session start). proxy.ini (Ansible template and packaged default) now
+    sets it to [FastRDP] Timeout + 120 s, 300000 by default; the module
+    logs an error naming the setting when it is shorter. An edited
+    /etc/fastrdp/proxy.ini is not updated by fastrdp-defaults(8): add
+    HandshakeTimeout=300000 (or 0) there.
+  * Proxy module: keys typed just as a login started could count in the
+    desktop picker or the code field. The input drain before the prompt
+    now also reads what FreeRDP has already buffered.
+  * Tests: e2e checks HandshakeTimeout (2.5 s ends an 8 s MFA wait, 12 s
+    lets it finish); early keys in the e2e client wait for the waiting
+    screen, so the code field test no longer fails on loaded CI hosts.
+  * CI: softprops/action-gh-release 3.0.4.
+  * Docs: HandshakeTimeout in manual-setup.md; module line references
+    updated; A4 for the 0.7.15 lab round.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Tue, 01 Dec 2026 08:09:09 +0100
+
 fast-rdp-server (0.7.14) unstable; urgency=medium
 
   * No change to the packages' contents apart from the version.
