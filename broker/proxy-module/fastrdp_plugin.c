@@ -1626,7 +1626,14 @@ static BOOL ws_picker_read(waitingScreen* ws)
 }
 
 /* Reads and drops what the client sent before the picker showed (keys typed during the
- * MFA wait), until nothing more is waiting or WS_PICKER_DRAIN_MS passed. */
+ * MFA wait), until nothing more is waiting or WS_PICKER_DRAIN_MS passed.
+ * The first read does not wait for a descriptor: PostConnect runs inside the proxy's
+ * CheckFileDescriptor(), and bytes FreeRDP's transport took from the socket along with
+ * the PDU that led here can sit in its buffer while the transport's reread event is
+ * clear (it is set only after that callback returns): socket and event both look idle.
+ * Keys typed right as the login started were then read only after the prompt was armed,
+ * and counted (e2e, codeenter on a loaded CI host). The peer's transport is non-blocking
+ * (peer.c), so a read with nothing buffered returns at once. */
 static BOOL ws_picker_drain(waitingScreen* ws)
 {
 	struct timespec end;
@@ -1634,6 +1641,7 @@ static BOOL ws_picker_drain(waitingScreen* ws)
 	end.tv_nsec += WS_PICKER_DRAIN_MS * 1000000L;
 	end.tv_sec += end.tv_nsec / 1000000000L;
 	end.tv_nsec %= 1000000000L;
+	BOOL first = TRUE;
 	while (ws_ms_until(&end) > 0)
 	{
 		struct pollfd fds[MAX_ABORT_FDS];
@@ -1641,8 +1649,9 @@ static BOOL ws_picker_drain(waitingScreen* ws)
 		const int pr = poll(fds, n, 0);
 		if (pr < 0 && errno == EINTR)
 			continue;
-		if (pr <= 0)
+		if (pr <= 0 && !first)
 			break;
+		first = FALSE;
 		if (!ws_picker_read(ws))
 			return FALSE;
 	}
