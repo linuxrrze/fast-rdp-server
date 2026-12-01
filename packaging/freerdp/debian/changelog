@@ -1,3 +1,16 @@
+fastrdp-freerdp3 (3.34.1-1) unstable; urgency=medium
+
+  * New upstream release 3.34.1 (bug and regression fixes). On fastrdp's
+    path: a buffer leaked when queueing server-side virtual channel data
+    failed; the client disconnects its channels, drdynvc first, before
+    the MCS state is freed (the proxy's back-end hop); NLA sends empty
+    password credentials instead of a smartcard PIN with restricted admin
+    or disabled credential delegation; GFX client capability fixes.
+    freerdp-proxy itself is unchanged.
+  * patches/freerdp: all nine still needed and apply unchanged.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Tue, 01 Dec 2026 19:52:34 +0100
+
 fastrdp-freerdp3 (3.34.0-1) unstable; urgency=medium
 
   * New upstream release 3.34.0. Its security advisories are not published
