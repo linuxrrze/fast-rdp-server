@@ -16,7 +16,7 @@ troubleshooting): [backends/](backends/README.md).
     ▼
  fastrdp-brokerd  (root)  ── PAM "fastrdp" (SSSD) ── privacyIDEA (OTP / push)
     │ starts or reuses the user's session and returns host:port + credentials
-    ├── X11 desktops ─ xrdp 0.10.6.1 + xorgxrdp(-glamor) ───────── 127.0.0.1:3390
+    ├── X11 desktops ─ xrdp 0.10.7 + xorgxrdp(-glamor) ─────────── 127.0.0.1:3390
     ├── GNOME 50+    ─ GDM gnome-headless-session@USER + g-r-d ── 127.0.0.1:339xx
     └── Plasma 6     ─ fastrdp-plasma@USER: KWin --virtual + KRdp  127.0.0.1:339xx
 ```

@@ -1,4 +1,4 @@
-# Patches for xrdp 0.10.6.1
+# Patches for xrdp 0.10.7
 
 Applied by `third_party/fetch.sh xrdp` (series: `series`) to the release tarball
 listed in `third_party/sources.yml`. `third_party/build-xrdp.sh` builds it together
@@ -17,7 +17,7 @@ both ship xrdp 0.10.1** (`0.10.1-3.1+deb13u2`, `0.10.1-4.1ubuntu0.1`) and xorgxr
 | Unprivileged xrdp daemon (`runtime_user`/`runtime_group` = `xrdp`) | 0.10.2; started unprivileged by the service manager since 0.10.5 | no |
 | Separate H.264/RFX frame intervals (`normal_frame_interval`, `rfx_frame_interval`) | 0.10.2 | no |
 | x264 VBV settings (0.10.2) and `threads` (0.10.3) in `gfx.toml` | 0.10.2 / 0.10.3 | no |
-| Security fixes listed in the 0.10.5, 0.10.6 and 0.10.6.1 release notes (19 CVEs) | 0.10.5–0.10.6.1 | only as far as the distributions backport them |
+| Security fixes listed in the 0.10.5–0.10.6.1 release notes (19 CVEs) and the 0.10.7 release notes (43 CVEs, 4 further advisories) | 0.10.5–0.10.7 | only as far as the distributions backport them |
 
 The distributions' 0.10.1 packages would therefore run fastrdp's X11 sessions
 without H.264, with xrdp as root, and with the configuration templates partly

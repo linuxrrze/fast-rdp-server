@@ -604,7 +604,7 @@ def parse(raw: dict) -> Config:
         raise ConfigError("at least one [desktops.<name>] section is required")
 
     backend_defaults = {
-        # xrdp binds its socket as root, then drops to runtime_user: the listener is uid 0.
+        # xrdp listens as root (fork mode; each connection drops to runtime_user): uid 0.
         "xrdp": {"port": 3390, "security": "tls", "listener_user": "root",
                  "certificate": "/etc/xrdp/cert.pem"},
         "gnome": {"security": "nla", "unit": "gnome-headless-session@{user}.service"},

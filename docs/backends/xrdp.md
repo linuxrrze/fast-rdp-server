@@ -4,7 +4,7 @@ Desktops: `xfce`, `mate`, `cinnamon`, `lxqt`, `plasma-x11`. The wlroots desktops
 the same back-end; their extra layer is in [wlroots.md](wlroots.md).
 
 Driver: `broker/brokerd/fastrdp_broker/backends/xrdp.py`. xrdp and xorgxrdp are
-fastrdp's own build (xrdp 0.10.6.1 + `patches/xrdp/`, xorgxrdp 0.10.5; versions in
+fastrdp's own build (xrdp 0.10.7 + `patches/xrdp/`, xorgxrdp 0.10.5; versions in
 `third_party/sources.yml`).
 
 ## How it works

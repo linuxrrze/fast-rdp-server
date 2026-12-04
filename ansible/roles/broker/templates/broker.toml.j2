@@ -139,6 +139,6 @@ qr_code = {{ fastrdp_ui_qr_code | bool | lower }}
 
 [backends.xrdp]
 port = {{ fastrdp_xrdp_port }}
-listener_user = "root"   # xrdp binds as root, then drops to runtime_user
+listener_user = "root"   # xrdp listens as root; each connection drops to runtime_user
 # xrdp.ini "certificate": the proxy accepts only this certificate from xrdp
 certificate = "/etc/xrdp/cert.pem"

@@ -11,9 +11,9 @@ freerdp:
   sha256: 190007b45a08cccc9a46cd1f792e7e67680a2c545398a3a9a3e99b142e64ba94
   patches: patches/freerdp/series
 xrdp:
-  version: 0.10.6.1
-  url: https://github.com/neutrinolabs/xrdp/releases/download/v0.10.6.1/xrdp-0.10.6.1.tar.gz
-  sha256: 2f7beb5a3b2529c8d72dc0df9b8cdca31ab0e0c14d1e3421210f5e6ec0ab3b75
+  version: 0.10.7
+  url: https://github.com/neutrinolabs/xrdp/releases/download/v0.10.7/xrdp-0.10.7.tar.gz
+  sha256: 0db1c3a492f4533708202b20232521e8d5654738afe4656d63a4da70c75cc896
   patches: patches/xrdp/series
 xorgxrdp:
   version: 0.10.5
