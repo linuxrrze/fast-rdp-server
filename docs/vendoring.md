@@ -10,7 +10,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
 | FreeRDP | 3.34.1 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
-| xrdp | 0.10.6.1 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
+| xrdp | 0.10.7 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
 Not vendored:
@@ -221,6 +221,20 @@ disconnecting its channels (drdynvc first) before the MCS state is freed (back-e
 NLA sending empty password credentials instead of a smartcard PIN under restricted
 admin or disabled delegation, and GFX client capability fixes; `server/proxy` is
 unchanged. No module or test change. Build and all e2e suites: CI only (no local build).
+
+2026-12-04, xrdp `0.10.7+xorgxrdp0.10.5-1` (security release, 43 CVEs and 4 further
+advisories): the tarball's sha256 checked; `patches/xrdp/0001` applies with `--fuzz=0` and
+was refreshed for the new `configure.ac` offsets (otherwise identical), and upstream did
+not change `xrdp_encoder.c`, `xrdp_tconfig.[ch]` or `xrdp/Makefile.am`. Configure options
+fastrdp passes are all still present (only `--enable-ulalaca` and `--enable-rdpsndaudin`
+were removed). Breaking change upstream: `runtime_user`/`runtime_group` are now
+mandatory when started as root; fastrdp has set both to `xrdp` since 0.10.6.1. In fork
+mode the listener now stays root and each connection drops privileges (0.10.6.1 dropped
+the whole daemon after binding); the listener is uid 0 either way, so the broker's
+`listener_user = "root"` holds. xup now rejects a screen shared-memory segment not owned
+by the X server's uid; fastrdp starts the real Xorg binary as the user (no setuid
+wrapper), so the owners match. Build: CI only (no local build). Not yet checked: an
+X11 login end to end on a lab host.
 
 Not tested here: installing the packages and running them on a real host, and the
 Ansible build path on a real host. CI covers clean-container builds.

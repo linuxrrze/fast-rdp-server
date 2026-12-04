@@ -78,6 +78,6 @@ qr_code = true
 
 [backends.xrdp]
 port = 3390
-listener_user = "root"   # xrdp binds as root, then drops to runtime_user
+listener_user = "root"   # xrdp listens as root; each connection drops to runtime_user
 # xrdp.ini "certificate": the proxy accepts only this certificate from xrdp
 certificate = "/etc/xrdp/cert.pem"

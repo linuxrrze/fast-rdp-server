@@ -6,7 +6,7 @@ A Windows-RDS-style terminal server for Linux, built from maintained parts:
   asks a session broker before letting anyone in.
 - **MFA:** privacyIDEA (TOTP/HOTP, YubiKey OTP, push), shared with Keycloak.
 - **All common desktops:**
-  - X11 desktops (Xfce, MATE, Cinnamon, LXQt, Plasma X11) through **xrdp 0.10.6.1**
+  - X11 desktops (Xfce, MATE, Cinnamon, LXQt, Plasma X11) through **xrdp 0.10.7**
     with H.264, on the GPU via fastrdp's FFmpeg encoder (VA-API, NVENC, QSV).
   - **GNOME 50** through GDM headless sessions + gnome-remote-desktop.
   - **Plasma 6 Wayland** through KWin's virtual backend + KRdp.
@@ -54,7 +54,7 @@ tests/                (inventory and CI map: tests/README.md)
   krb5-spnego/        is MIT krb5 affected by the SPNEGO mechListMIC regression? (WinPR -> MIT)
 third_party/          vendored dependencies: sources.yml (versions, sha256), fetch.sh, build scripts
                       (docs/vendoring.md); FreeRDP -> /opt/fastrdp, xrdp + xorgxrdp
-patches/xrdp/         FFmpeg hardware H.264 encoder for xrdp 0.10.6.1 (+ functional test)
+patches/xrdp/         FFmpeg hardware H.264 encoder for xrdp 0.10.7 (+ functional test)
 patches/freerdp/      PKCS#11 slot id fix for client-side smartcard logon
 patches/krb5/         MIT SPNEGO mechListMIC fix (reference only, krb5 is not vendored)
 ```
@@ -117,7 +117,7 @@ What each test guards and where CI runs it: [tests/README.md](tests/README.md).
 | xrdp PR #3868 (NLA) | assessed: FreeRDP default clients fail because of an MIT krb5 1.21–1.22.1 bug (fixed in 1.22.2); no smartcards; proxy stays the NLA point |
 | wlroots desktops (Sway, labwc, Wayfire) | implemented; launcher tested with all three on Xvfb (15 checks); full xrdp session to validate. Hyprland not supported (no X11 backend) |
 | Audio and microphone (PipeWire + `pipewire-module-xrdp`) | implemented; real clients to validate ([docs/audio.md](docs/audio.md)) |
-| xrdp hardware H.264 (FFmpeg: VA-API, NVENC, QSV) | patch for xrdp 0.10.6.1 (`patches/xrdp/`) in fastrdp's xrdp build; tested via libx264 through the same code path and the no-GPU fallback, in CI; real GPUs to validate |
+| xrdp hardware H.264 (FFmpeg: VA-API, NVENC, QSV) | patch for xrdp 0.10.7 (`patches/xrdp/`) in fastrdp's xrdp build; tested via libx264 through the same code path and the no-GPU fallback, in CI; real GPUs to validate |
 | Packaging | Debian/Ubuntu packages incl. vendored FreeRDP/xrdp, signed APT repository on GitHub Pages, live: `*-stable` = latest release tag, `*-testing` = latest `main` ([docs/packaging.md](docs/packaging.md)) |
 | Setup | guided assistant, read-only preflight, quick start ([docs/quickstart.md](docs/quickstart.md)); not yet run against a real target |
 

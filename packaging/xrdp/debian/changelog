@@ -1,3 +1,18 @@
+fastrdp-xrdp (0.10.7+xorgxrdp0.10.5-1) unstable; urgency=high
+
+  * New upstream release xrdp 0.10.7: security release (43 CVEs and 4
+    further advisories), GFX resizing reworked to follow the standard,
+    DRDYNVC PDUs fragmented at the channel level, planar codec alpha,
+    resize loop with the display channel.
+  * The daemon can no longer keep running as root: runtime_user and
+    runtime_group are mandatory. fastrdp's xrdp.ini already sets xrdp:xrdp
+    (sysusers creates them). In fork mode the listener stays root and each
+    connection drops to runtime_user.
+  * patches/xrdp/0001 (FFmpeg H.264 encoder) refreshed for the new
+    configure.ac offsets; the patched code is unchanged.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Fri, 04 Dec 2026 16:58:53 +0100
+
 fastrdp-xrdp (0.10.6.1+xorgxrdp0.10.5-2) unstable; urgency=medium
 
   * Site configuration (xrdp.ini, sesman.ini, gfx.toml, startwm.sh,
