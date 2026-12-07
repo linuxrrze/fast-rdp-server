@@ -1,3 +1,20 @@
+fastrdp-freerdp3 (3.34.2-1) unstable; urgency=medium
+
+  * New upstream release 3.34.2 (bug and regression fixes). On fastrdp's
+    path: stricter parsing (rdpdr completions, rail orders, zgfx,
+    licensing, planar clipping, UTF-16 reads, stream bounds), drdynvc
+    fragment tracking fixes in freerdp-proxy, sensitive buffers zeroed
+    before they are freed, blocking writes fail after TcpAckTimeout
+    without progress, failing PDU handlers during the finalization end
+    the connection. freerdp-proxy filters ainput by [Input] Mouse and the
+    camera by its enumerator channel (both true in fastrdp's proxy.ini).
+  * patches/freerdp: the nine patches still needed, all apply unchanged.
+  * patches/freerdp/0011: free the proxy's client context in
+    proxy_data_free() again. 3.34.2 leaked it on every connection (the
+    free in the client thread is commented out upstream).
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Mon, 07 Dec 2026 14:28:02 +0100
+
 fastrdp-freerdp3 (3.34.1-1) unstable; urgency=medium
 
   * New upstream release 3.34.1 (bug and regression fixes). On fastrdp's

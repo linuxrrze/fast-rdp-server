@@ -1,4 +1,4 @@
-# Patches for FreeRDP 3.34.1
+# Patches for FreeRDP 3.34.2
 
 Applied by `third_party/fetch.sh freerdp` (series: `series`) to the release tarball
 listed in `third_party/sources.yml`. Built by `third_party/build-freerdp.sh` into
@@ -56,7 +56,7 @@ tests/proxy-e2e/run_smartcard.sh` (4 checks). With the unpatched client PKINIT a
 for the truncated `slotid=` and the logon check fails. The default variant through
 p11-kit must pass both with and without the patch.
 
-**Status upstream.** Still present in 3.34.1. The
+**Status upstream.** Still present in 3.34.2. The
 pull request text is in [docs/upstream.md §1](../../docs/upstream.md); it has not
 been submitted.
 
@@ -109,7 +109,7 @@ reach `peer->RemoteCredentials`; the fastrdp module refuses them unless
 the client's message. Without the patch the client sees the connection close and the
 checks fail (checked against an unpatched 3.32.2 build: `run.sh` 29/30, `run_nla.sh` 6/11).
 
-**Status upstream.** Still present in 3.34.1. Not submitted ([docs/upstream.md](../../docs/upstream.md)).
+**Status upstream.** Still present in 3.34.2. Not submitted ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release answers the request without dropping the connection.
 
@@ -143,7 +143,7 @@ Malformed `supplementalCreds` are still refused.
 **Regression test.** `tests/proxy-e2e/run_nla.sh` (local MIT KDC): the "RCG accepted"
 checks.
 
-**Status upstream.** Still present in 3.34.1. Not submitted.
+**Status upstream.** Still present in 3.34.2. Not submitted.
 
 **Drop it when** a FreeRDP release parses TSRemoteGuardCreds without `supplementalCreds`.
 
@@ -191,7 +191,7 @@ as before.
 through a proxy with the `FASTRDP$` entries; unpatched, the same login fails with the
 field report's error (19/22 instead of 22/22).
 
-**Status upstream.** Still present in 3.34.1. Not submitted
+**Status upstream.** Still present in 3.34.2. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release gets the U2U TGT from the account that owns the
@@ -292,7 +292,7 @@ front.
 faking one needs a back-end that breaks the rule. `tests/proxy-e2e/run.sh` (39/39 against
 3.32.2-5) shows that forwarding is otherwise unchanged.
 
-**Status upstream.** Still present in 3.34.1. Not submitted
+**Status upstream.** Still present in 3.34.2. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** a FreeRDP release checks the front client's capability before forwarding.
@@ -355,7 +355,7 @@ suite passes either way. The reactivation (proxy I, 3.32.2-8): no tpkt "got 0" w
 and no failed `transport_check_fds` in the proxy log; with the 3.32.2-7 version of the
 patch that check fails.
 
-**Status upstream.** Still present in 3.34.1. Not submitted
+**Status upstream.** Still present in 3.34.2. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** FreeRDP processes PDUs read during `PostConnect` as input (or offers
@@ -410,7 +410,7 @@ broker A, back-end connection closed); without the patch the proxy disconnects a
 two checks fail. During the desktop picker: closed at once, not denied, login abandoned
 (same with and without the patch).
 
-**Status upstream.** Still present in 3.34.1. Not submitted
+**Status upstream.** Still present in 3.34.2. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** FreeRDP's server answers the Shutdown Request with Shutdown Request
@@ -454,11 +454,57 @@ stream header and each line's arrival. Both lines must arrive within a second, w
 buffer when the process dies. Before this the harness was run here only with a
 stand-in program (no WinPR build), which failed without the flush and passed with it.
 
-**Status upstream.** Still present in 3.34.1. Not submitted
+**Status upstream.** Still present in 3.34.2. Not submitted
 ([docs/upstream.md](../../docs/upstream.md)).
 
 **Drop it when** the journald appender flushes after each message (or makes its stream
 line-buffered) in a FreeRDP release.
+
+## 0011 – [server,proxy] release the client context in proxy_data_free
+
+**Problem.** FreeRDP 3.34.2 changed who frees the proxy's client context, the back-end
+hop ("[server,proxy] keep client context ownership", upstream #14470).
+`proxy_data_free()` no longer frees `pdata->pc`; the client thread is to release it when
+it terminates. But the free in `pf_client_start()` is commented out
+(`// freerdp_client_context_free(&pc->cctx.context);`), and the new
+`proxyDataInternal.pc`, which `proxy_data_free()` still frees, is never assigned. Only
+a failed `ServerPostConnect` frees the context. Every other connection leaks its client
+context (`rdpContext`, settings, channel and intercept maps, the back-end's certificate)
+until freerdp-proxy restarts [verified: 3.34.2 `server/proxy/pf_context.c`,
+`pf_client.c:1463-1468`, `pf_server.c`; the only `freerdp_client_context_free()` calls
+are the creation error path, the unassigned slot and the post connect failure].
+
+**Who is affected.** Every freerdp-proxy 3.34.2: memory grows with each connection that
+reaches `ServerPostConnect`. fastrdp's proxy runs for weeks.
+
+**Is it required?**
+
+| Use | Required |
+|---|---|
+| fastrdp server (freerdp-proxy as a long-running service) | yes: without it every connection leaks its back-end client context |
+| everything else (client builds, e2e suites) | no |
+
+**Fix.** `proxy_data_set_client_context()` records the context in
+`proxyDataInternal.pc`, and `proxy_data_free()` releases it. The server thread joins the
+client thread before it calls `proxy_data_free()`, so nothing uses the context any more,
+which is where 3.34.1 freed it too. Upstream's clearing of `pdata->pc` (back-end
+disconnect, end of the client thread, failed post connect) stays: it hides the context
+from the other threads. Freeing in the client thread instead would race with a server
+thread that has just read the pointer; fastrdp's module reads it on the peer thread
+(`fastrdp_server_activate()`). The failed post connect path no longer frees the context
+itself, which would now free it twice. Upstream's new `TestFreeRDPProxyContext` is
+adjusted to the rule (clearing frees nothing, `proxy_data_free()` frees exactly once);
+fastrdp builds with `BUILD_TESTING=OFF`, so it is not run here.
+
+**Regression test.** None dedicated: the e2e suites run hundreds of connections through
+one proxy but do not measure its memory. Every e2e connection goes through the changed
+teardown, so a double free or a use after free would show there (CI).
+
+**Status upstream.** Introduced in 3.34.2. Not submitted
+([docs/upstream.md](../../docs/upstream.md)).
+
+**Drop it when** a FreeRDP release frees the client context again (the free in
+`pf_client_start()` restored, or the owner slot assigned).
 
 ## Dropped
 

@@ -9,7 +9,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
-| FreeRDP | 3.34.1 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
+| FreeRDP | 3.34.2 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
 | xrdp | 0.10.6.1 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
@@ -221,6 +221,21 @@ disconnecting its channels (drdynvc first) before the MCS state is freed (back-e
 NLA sending empty password credentials instead of a smartcard PIN under restricted
 admin or disabled delegation, and GFX client capability fixes; `server/proxy` is
 unchanged. No module or test change. Build and all e2e suites: CI only (no local build).
+
+2026-12-07, `3.34.2-1` (bug and regression fix release, about 100 changes): the tarball's
+sha256 matches upstream's published checksum; `fetch.sh` applies the series with
+`--fuzz=0` (offsets only). On fastrdp's path: stricter parsing (rdpdr completions, rail
+orders, zgfx, licensing, planar clipping, UTF-16 reads, stream bounds), drdynvc fragment
+tracking fixes in the proxy, sensitive buffers zeroed before they are freed, blocking
+writes fail after `TcpAckTimeout` (default 9 s) without progress, and `peer.c` no longer
+ignores failing PDU handlers during the finalization. freerdp-proxy changed who frees
+the client context and leaks it on every connection; new `0011` frees it in
+`proxy_data_free()` again ([patches/freerdp/README.md](../patches/freerdp/README.md)).
+The module needs no change: it reads `pdata->pc` only on the peer thread
+(`fastrdp_server_activate()`, NULL-checked) and in the X.509 hook (its own pointer).
+`ainput` is now filtered by `[Input] Mouse` and the camera by its enumerator channel;
+fastrdp's `proxy.ini` sets both to `true`, so drdynvc stays in passthrough. Build and
+all e2e suites: CI only (no local build).
 
 Not tested here: installing the packages and running them on a real host, and the
 Ansible build path on a real host. CI covers clean-container builds.

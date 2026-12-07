@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Marcel Ritter <marcel@linux-ng.de>
+Date: Mon, 7 Dec 2026 14:27:17 +0100
+Subject: [PATCH] [server,proxy] release the client context in proxy_data_free
+
+3.34.2 ("keep client context ownership") stopped freeing the proxy's
+client context in proxy_data_free(): the client thread was to release it
+when it terminates. But the free in pf_client_start() is commented out,
+and proxyDataInternal.pc, which proxy_data_free() still frees, is never
+assigned. Every connection that reached ServerPostConnect leaked its
+back-end client context (rdpContext, settings, channel and intercept
+maps) until freerdp-proxy restarted.
+
+Record the context in proxyDataInternal.pc when it is set, and let
+proxy_data_free() release it. The server thread joins the client thread
+before it calls proxy_data_free(), so nothing uses the context there,
+which is where 3.34.1 freed it too. Clearing pdata->pc (client disconnect,
+client thread end, failed post connect) still hides the context from the
+other threads; freeing it in the client thread instead would race with a
+server thread that just read the pointer. The failed ServerPostConnect
+path no longer frees the context itself, which would now free it twice.
+
+TestFreeRDPProxyContext checks the new rule: clearing the pointer frees
+nothing, proxy_data_free() frees the context exactly once.
+---
+ server/proxy/pf_client.c                    |  9 ++++---
+ server/proxy/pf_context.c                   | 10 ++++++--
+ server/proxy/pf_server.c                    |  7 +++---
+ server/proxy/test/TestFreeRDPProxyContext.c | 26 ++++++++++-----------
+ 4 files changed, 28 insertions(+), 24 deletions(-)
+
+diff --git a/server/proxy/pf_client.c b/server/proxy/pf_client.c
+index b2e0fd8..9885ffd 100644
+--- a/server/proxy/pf_client.c
++++ b/server/proxy/pf_client.c
+@@ -1460,11 +1460,10 @@ DWORD WINAPI pf_client_start(LPVOID arg)
+ 		rc = pf_client_thread_proc(pc);
+ 	freerdp_client_stop(&pc->cctx.context);
+ 
+-	/* The client thread owns the client context: release it when the thread
+-	 * terminates. Clear the pointer in proxyData first, so no other thread can
+-	 * access the context while it is being freed. This also covers the case
+-	 * where freerdp_client_start failed and pf_client_thread_proc never ran. */
++	/* Hide the client context from the other threads. It is released by
++	 * proxy_data_free() once this thread was joined, as another thread may still
++	 * hold the pointer. This also covers the case where freerdp_client_start failed
++	 * and pf_client_thread_proc never ran. */
+ 	proxy_data_set_client_context(pc->pdata, nullptr);
+-	// freerdp_client_context_free(&pc->cctx.context);
+ 	return rc;
+ }
+diff --git a/server/proxy/pf_context.c b/server/proxy/pf_context.c
+index a9df864..2fcf728 100644
+--- a/server/proxy/pf_context.c
++++ b/server/proxy/pf_context.c
+@@ -386,7 +386,13 @@ void proxy_data_set_client_context(proxyData* pdata, pClientContext* context)
+ 	WINPR_ASSERT(pdata);
+ 	pdata->pc = (rdpContext*)context;
+ 	if (context)
++	{
+ 		context->pdata = pdata;
++		/* proxyData owns the client context from here on: proxy_data_free() releases it
++		 * once the client thread was joined. Setting nullptr later only hides it from the
++		 * other threads, as they may still hold the pointer. */
++		((proxyDataInternal*)pdata)->pc = context;
++	}
+ }
+ 
+ pClientContext* proxy_data_get_client_context(proxyData* pdata)
+@@ -427,8 +433,8 @@ void proxy_data_free(proxyData* pdata)
+ 	if (pdata->modules_info)
+ 		HashTable_Free(pdata->modules_info);
+ 
+-	/* The client context is owned by the client thread and released when the
+-	 * thread terminates, so it must not be freed here. */
++	/* The client context set with proxy_data_set_client_context(), even if pdata->pc
++	 * was cleared since. The client thread was joined before, nothing uses it anymore. */
+ 	proxyDataInternal* pintdata = (proxyDataInternal*)pdata;
+ 	if (pintdata->pc)
+ 		freerdp_client_context_free(&pintdata->pc->cctx.context);
+diff --git a/server/proxy/pf_server.c b/server/proxy/pf_server.c
+index a6cf1c8..df64aa1 100644
+--- a/server/proxy/pf_server.c
++++ b/server/proxy/pf_server.c
+@@ -375,8 +375,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
+ 	if (!pf_modules_run_hook(pdata->module, HOOK_TYPE_SERVER_POST_CONNECT, pdata, peer))
+ 		goto fail;
+ 
+-	/* Start a proxy's client in it's own thread. Once started, the client
+-	 * thread owns the client context and releases it when the thread terminates. */
++	/* Start a proxy's client in it's own thread. The client context is released by
++	 * proxy_data_free(), after this thread was joined. */
+ 	pdata->client_thread = CreateThread(nullptr, 0, pf_client_start, pc, 0, nullptr);
+ 	if (!pdata->client_thread)
+ 	{
+@@ -387,9 +387,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
+ 	return TRUE;
+ 
+ fail:
+-	/* The client thread was never started, so the context must be released here. */
++	/* The client thread was never started; proxy_data_free() releases the context. */
+ 	proxy_data_set_client_context(pdata, nullptr);
+-	freerdp_client_context_free(&pc->cctx.context);
+ 	return FALSE;
+ }
+ 
+diff --git a/server/proxy/test/TestFreeRDPProxyContext.c b/server/proxy/test/TestFreeRDPProxyContext.c
+index f4c9f5d..b9ff52d 100644
+--- a/server/proxy/test/TestFreeRDPProxyContext.c
++++ b/server/proxy/test/TestFreeRDPProxyContext.c
+@@ -15,9 +15,9 @@ static void counting_client_free(freerdp* instance, rdpContext* context)
+ 		original_client_free(instance, context);
+ }
+ 
+-/* The client context is owned by the proxy client thread, which releases it
+- * when the thread terminates. proxyData must never free the client context,
+- * otherwise the context would be released twice. */
++/* proxyData owns the client context set with proxy_data_set_client_context() and
++ * releases it exactly once in proxy_data_free(), also when the client thread
++ * cleared the pointer before (it does so when it terminates). */
+ int TestFreeRDPProxyContext(WINPR_ATTR_UNUSED int argc, WINPR_ATTR_UNUSED char* argv[])
+ {
+ 	int rc = -1;
+@@ -47,21 +47,21 @@ int TestFreeRDPProxyContext(WINPR_ATTR_UNUSED int argc, WINPR_ATTR_UNUSED char*
+ 	pc->cctx.context.instance->pClientEntryPoints->ClientFree = counting_client_free;
+ 
+ 	proxy_data_set_client_context(pdata, pc);
+-	if (proxy_data_get_client_context(pdata) != pc)
++	const BOOL stored = (proxy_data_get_client_context(pdata) == pc);
++	pc = nullptr; /* owned by pdata from here on */
++	if (!stored)
+ 		goto fail;
+ 
+-	/* proxy_data_free must never release the client context, even when the
+-	 * context pointer is still set: the context is owned by the client thread
+-	 * and released when the thread terminates. */
+-	proxy_data_free(pdata);
+-	pdata = nullptr;
+-
++	/* Simulate the client thread terminating: it only clears the pointer. */
++	proxy_data_set_client_context(pdata, nullptr);
++	if (proxy_data_get_client_context(pdata) != nullptr)
++		goto fail;
+ 	if (client_free_count != 0)
+ 		goto fail;
+ 
+-	/* Simulate the client thread terminating: it releases the context itself. */
+-	freerdp_client_context_free(&pc->cctx.context);
+-	pc = nullptr;
++	/* proxy_data_free releases the context, exactly once. */
++	proxy_data_free(pdata);
++	pdata = nullptr;
+ 
+ 	if (client_free_count != 1)
+ 		goto fail;

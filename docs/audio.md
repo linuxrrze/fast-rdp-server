@@ -107,7 +107,8 @@ audio choose `plasma-x11` (xrdp).
   (`server/proxy/pf_utils.c:76-82`). With `PassthroughIsBlacklist=true` and an empty list
   the static `rdpsnd` channel passes when `AudioOutput=true`, and `drdynvc` is passed
   through untouched as long as GFX, AudioOutput, AudioInput, Multitouch,
-  VideoRedirection and CameraRedirection are all true, which is fastrdp's `proxy.ini`.
+  VideoRedirection and CameraRedirection (since 3.34.2 also `[Input] Mouse`, for the
+  `ainput` channel) are all true, which is fastrdp's `proxy.ini`.
   The proxy does no format negotiation, decoding or transcoding.
 - The proxy's own `rdpsnd sys:fake` is loaded only outside passthrough mode, so never
   here (`pf_client.c:105-123`).

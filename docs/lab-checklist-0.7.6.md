@@ -206,7 +206,8 @@ Next session (in this order; I and H first, then A and B):
 - [ ] **F. A5: the dynamic channels blocked** (after A, if A says "a session as such"):
       in `/etc/fastrdp/proxy.ini` `[Channels] Passthrough=drdynvc` (with
       `PassthroughIsBlacklist=true`, as shipped; `GFX`, `AudioInput`, `AudioOutput`,
-      `VideoRedirection`, `CameraRedirection` and `[Input] Multitouch` must stay `true`,
+      `VideoRedirection`, `CameraRedirection`, `[Input] Multitouch` and (FreeRDP ≥ 3.34.2)
+      `[Input] Mouse` must stay `true`,
       otherwise the proxy intercepts drdynvc anyway and the block does nothing), proxy
       restart, xfce with item G's codec settings: connection 1 into the session, X,
       connection 2. Evidence that the block held: no 1401/1402 in the event log and no
