@@ -1,0 +1,13 @@
+384be3383f6a48b5f40d62d264cdca6f6bfe93bb17db95b5d94bbe3b75ec3a1f  ./fastrdp-freerdp3_3.34.2-1~ubuntu26.04.source.tar.xz
+942a1054c953791545d199b1ff7deca4ef545081fc4f4c760efe457ca6dec435  ./patches/freerdp/0001-core-scard-do-not-truncate-PKCS-11-slot-id.patch
+24a21e6a90153ae0e2b8b16fbcb5823322e9741d150381a9a5c8c3aa52c5b397  ./patches/freerdp/0002-core-nego-answer-an-unsupported-Remote-Credential-Guard-request.patch
+c4555a7dca2df0e357264b0f657030d8aa3e7c95224d56a7c176bb21de6b8b22  ./patches/freerdp/0003-core-nla-accept-TSRemoteGuardCreds-without-supplementalCreds.patch
+6cc80eb802859ccd1c85035d0b0730f8e077883e762a9abe436bd79370e6e877  ./patches/freerdp/0004-winpr-kerberos-U2U-acceptor-answer-with-the-machine-account-TGT.patch
+2c4afdf139a40ab638ef8d1bbc063dc9e4c8c0e0e653b27b310a3c1620009b0c  ./patches/freerdp/0005-winpr-kerberos-acceptor-keep-the-KDC-evidence-from-the-ticket.patch
+2e4748dc868d24937bcee16e4ab195bbabc9261fddcad69e74f7c1e696c13244  ./patches/freerdp/0006-server-proxy-drop-Server-Status-Info-PDUs-the-client-did-not-announce.patch
+6a1e76b57fc603d52d30ed349e18b9b193fce7c9537d86381b5bce6e4498bc20  ./patches/freerdp/0007-core-peer-input-during-PostConnect-no-second-PostConnect.patch
+090d3133d6ca51b7b92b0bd16ce05d7ab2fd9107d6efaefd2a0ef34e9fa16df9  ./patches/freerdp/0008-core-peer-deny-a-client-s-Shutdown-Request-once-the-session-runs.patch
+145728ffc68dee7e30dce6d310f33cb71e9d3d9f9a6ff819e9a2cfd954ac9872  ./patches/freerdp/0010-winpr-wlog-journald-appender-flush-after-each-message.patch
+a4cba38311900a2dd677ee3c2c3595bcac8e2ca24c185bf485ddc7d27494113e  ./patches/freerdp/0011-server-proxy-release-the-client-context-in-proxy_data_free.patch
+09da93b25d2e3bc2f13465575cf086df2c5d879c98fd82ae0416b78c45f046f6  ./patches/freerdp/series
+190007b45a08cccc9a46cd1f792e7e67680a2c545398a3a9a3e99b142e64ba94  ./upstream/freerdp-3.34.2.tar.gz

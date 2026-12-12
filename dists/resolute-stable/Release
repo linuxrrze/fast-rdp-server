@@ -1,0 +1,19 @@
+Origin: fast-rdp-server
+Label: fast-rdp-server
+Codename: resolute-stable
+Date: Sat, 12 Dec 2026 00:29:49 UTC
+Architectures: amd64
+Components: main
+Description: fast-rdp-server for Ubuntu 26.04 (resolute), stable channel (release tags)
+MD5Sum:
+ d7a2b0fb97a347d778c75e8e1a4c78bc 13781 main/binary-amd64/Packages
+ 32a3884f13141818d26eca1800724ceb 4842 main/binary-amd64/Packages.gz
+ c608cc7890682e8ac50607a021c20260 171 main/binary-amd64/Release
+SHA1:
+ 7e506ba9756915cc162bbc0cff0c760b8d0b4600 13781 main/binary-amd64/Packages
+ ce2b118457198c953b5cb0b8723656c8c7424493 4842 main/binary-amd64/Packages.gz
+ e02c1257de8a57f1c4d9e73f2341b86f950e0280 171 main/binary-amd64/Release
+SHA256:
+ 7ef95cddd3b82bb1f10035aabdf55c3bed0055ac3bdb406376f3a12fb5d26fe2 13781 main/binary-amd64/Packages
+ db4f11866b6eb2c700a33de99af29002954e2441f3b9aa91b91f8cd93b394451 4842 main/binary-amd64/Packages.gz
+ 963f72bcfa62cba0ad1624c32af541765b45f1f4ae9166e182dd6e51cbf5eb7c 171 main/binary-amd64/Release

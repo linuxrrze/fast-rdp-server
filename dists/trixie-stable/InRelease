@@ -1,0 +1,29 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: fast-rdp-server
+Label: fast-rdp-server
+Codename: trixie-stable
+Date: Sat, 12 Dec 2026 00:29:49 UTC
+Architectures: amd64
+Components: main
+Description: fast-rdp-server for Debian 13 (trixie), stable channel (release tags)
+MD5Sum:
+ 9a1e396127aa2741e37b3476637f9e54 13628 main/binary-amd64/Packages
+ 28537e5badbfb1f7a72ba18e840cd3e0 4826 main/binary-amd64/Packages.gz
+ bd003eb64e32c3c9ec3b1412294248fc 166 main/binary-amd64/Release
+SHA1:
+ 932d181dd42c58c612175a6557da452a66db1e86 13628 main/binary-amd64/Packages
+ a93e78f4bc9a0f2b64e822f2fe57962405c3a51d 4826 main/binary-amd64/Packages.gz
+ 700db4f2a58b019b85b5693551b011bc4e04e78a 166 main/binary-amd64/Release
+SHA256:
+ 008e183b184c01a8f915796d967880f17608ad52a793f8dbd512c250d0643d4d 13628 main/binary-amd64/Packages
+ 84f718f644a64d40ca9de070cfb1df1fe79f509872bb6d18cf1dc8cee75f53b3 4826 main/binary-amd64/Packages.gz
+ 60d1314ced441b5c3bfafeb35121dec489de3dceeb2d71df366bb10d3bab197c 166 main/binary-amd64/Release
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTSJs+cPXcbvoZ0bYj3kwvNp/ZC3QUCaxyVfQAKCRD3kwvNp/ZC
+3RYOAP9OpCPpgdwH3bY4YiHQj3ZmL0ILjC2yIQuCLKp+5atfZgEAgptv3n6o/ef5
+RMBqrkjowEU08CKFaLkQCGKKI+Vakg8=
+=r/Vh
+-----END PGP SIGNATURE-----

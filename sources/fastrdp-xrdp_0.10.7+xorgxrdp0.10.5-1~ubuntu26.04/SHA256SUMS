@@ -1,0 +1,5 @@
+57e563dc45751d0b358ed557644bb703088498a88f706e0feeb49696cf399c3e  ./fastrdp-xrdp_0.10.7+xorgxrdp0.10.5-1~ubuntu26.04.source.tar.xz
+06b844ae341ad0e1562b07563d129655c6d508b12ff1dae2b4e6c2536c6646b1  ./patches/xrdp/0001-Add-FFmpeg-H.264-encoder-VA-API-NVENC-QSV.patch
+fc10699b4dc39a1917c3838ef5957b031ceef8ab6d54fa7b276a568e1a7bb1d7  ./patches/xrdp/series
+a5d03435f0ef48bf3d5010e63d9264f2334e7063cba3ecd8d4c0a15616a4f712  ./upstream/xorgxrdp-0.10.5.tar.gz
+0db1c3a492f4533708202b20232521e8d5654738afe4656d63a4da70c75cc896  ./upstream/xrdp-0.10.7.tar.gz
