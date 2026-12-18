@@ -26,12 +26,12 @@ unchanged otherwise.
  1 file changed, 12 insertions(+)
 
 diff --git a/server/proxy/pf_update.c b/server/proxy/pf_update.c
-index da170e1..2b26ee2 100644
+index 6ec011d..ca3f76b 100644
 --- a/server/proxy/pf_update.c
 +++ b/server/proxy/pf_update.c
-@@ -384,6 +384,18 @@ static BOOL pf_client_server_status_info(rdpContext* context, UINT32 status)
+@@ -396,6 +396,18 @@ static BOOL pf_client_server_status_info(rdpContext* context, UINT32 status)
  	WINPR_ASSERT(ps->context.update->ServerStatusInfo);
-
+ 
  	WLog_DBG(TAG, "called");
 +
 +	/* [MS-RDPBCGR] 3.3.5.7.2: the server MUST NOT send a Server Status Info PDU
@@ -47,4 +47,4 @@ index da170e1..2b26ee2 100644
 +
  	return ps->context.update->ServerStatusInfo(&ps->context, status);
  }
-
+ 

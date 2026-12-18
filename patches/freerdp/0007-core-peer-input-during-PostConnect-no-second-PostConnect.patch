@@ -39,13 +39,13 @@ without a read.
  3 files changed, 44 insertions(+), 1 deletion(-)
 
 diff --git a/include/freerdp/peer.h b/include/freerdp/peer.h
-index 6144e70..2603283 100644
+index bd35a54..ac8172c 100644
 --- a/include/freerdp/peer.h
 +++ b/include/freerdp/peer.h
-@@ -243,6 +243,22 @@ extern "C"
+@@ -269,6 +269,22 @@ extern "C"
  	FREERDP_API BOOL freerdp_peer_set_local_and_hostname(freerdp_peer* client,
  	                                                     const struct sockaddr_storage* peer_addr);
-
+ 
 +/** freerdp_peer_in_post_connect() exists (fastrdp patch, see below) */
 +#define FREERDP_PEER_IN_POST_CONNECT 1
 +
@@ -66,13 +66,13 @@ index 6144e70..2603283 100644
  }
  #endif
 diff --git a/libfreerdp/core/peer.c b/libfreerdp/core/peer.c
-index 4983461..d2d671d 100644
+index 4632570..3f9f4ff 100644
 --- a/libfreerdp/core/peer.c
 +++ b/libfreerdp/core/peer.c
-@@ -745,13 +745,24 @@ static state_run_t rdp_peer_handle_state_active(freerdp_peer* client)
+@@ -776,13 +776,24 @@ static state_run_t rdp_peer_handle_state_active(freerdp_peer* client)
  	WINPR_ASSERT(client);
  	WINPR_ASSERT(client->context);
-
+ 
 +	rdpRdp* rdp = client->context->rdp;
 +	WINPR_ASSERT(rdp);
 +
@@ -94,7 +94,7 @@ index 4983461..d2d671d 100644
  	}
  	if (!client->connected)
  	{
-@@ -1153,7 +1164,15 @@ static state_run_t peer_recv_callback_internal(WINPR_ATTR_UNUSED rdpTransport* t
+@@ -1186,7 +1197,15 @@ static state_run_t peer_recv_callback_internal(WINPR_ATTR_UNUSED rdpTransport* t
  		case CONNECTION_STATE_ACTIVE:
  			ret = rdp_peer_handle_state_active(client);
  			if (ret >= STATE_RUN_ACTIVE)
@@ -109,12 +109,12 @@ index 4983461..d2d671d 100644
 +					ret = peer_recv_pdu(client, s);
 +			}
  			break;
-
+ 
  			/* States that must not happen in server state machine */
-@@ -1471,6 +1490,13 @@ const char* freerdp_peer_os_minor_type_string(freerdp_peer* client)
+@@ -1508,6 +1527,13 @@ const char* freerdp_peer_os_minor_type_string(freerdp_peer* client)
  	return os_minor_type_to_string((UINT16)osMinorType);
  }
-
+ 
 +BOOL freerdp_peer_in_post_connect(const freerdp_peer* client)
 +{
 +	if (!client || !client->context || !client->context->rdp)
@@ -126,14 +126,14 @@ index 4983461..d2d671d 100644
  {
  	freerdp_peer* client = (freerdp_peer*)calloc(1, sizeof(freerdp_peer));
 diff --git a/libfreerdp/core/rdp.h b/libfreerdp/core/rdp.h
-index 9d2a8a7..4a9a851 100644
+index 8f86b4e..1d9d487 100644
 --- a/libfreerdp/core/rdp.h
 +++ b/libfreerdp/core/rdp.h
-@@ -203,6 +203,7 @@ struct rdp_rdp
-
+@@ -208,6 +208,7 @@ struct rdp_rdp
+ 
  	BOOL monitor_layout_pdu;
  	BOOL was_deactivated;
 +	BOOL in_post_connect; /* server: freerdp_peer::PostConnect is running */
  	UINT32 deactivated_width;
  	UINT32 deactivated_height;
-
+ 

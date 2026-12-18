@@ -1,3 +1,23 @@
+fastrdp-freerdp3 (3.35.0-1) unstable; urgency=medium
+
+  * New upstream release 3.35.0 (feature and bug-fix release). On
+    fastrdp's path: freerdp-proxy locks proxyData while it uses the client
+    context (proxy_data_get_client_context() now returns with the lock
+    held), drdynvc create requests for a channel id still in use are
+    dropped, rdpdr handles an empty computer name, channel and module
+    lists in proxy.ini are parsed strictly (white space or quotes are an
+    error), TargetTlsSecLevel only ever raises the TLS level (fastrdp's
+    back-end hop stays at the default 2), WinPR timer queue, APC and
+    file seek fixes. The new lsa4posix daemon is off (WITH_LSA4POSIX).
+  * patches/freerdp: the ten patches still needed. Refreshed to apply
+    without offsets; 0005 for the new SECPKG_ATTR_WINPR_NTLM_RGUARD_KEY
+    next to its sspi.h hunk (same changed lines).
+  * patches/freerdp/0011: still needed (the client context leak is
+    unchanged in 3.35.0); its test gives the new client context lock
+    back with proxy_data_return_client_context().
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Fri, 18 Dec 2026 17:05:38 +0100
+
 fastrdp-freerdp3 (3.34.2-1) unstable; urgency=medium
 
   * New upstream release 3.34.2 (bug and regression fixes). On fastrdp's
