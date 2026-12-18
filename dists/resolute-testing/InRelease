@@ -1,0 +1,29 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: fast-rdp-server
+Label: fast-rdp-server
+Codename: resolute-testing
+Date: Fri, 18 Dec 2026 17:20:31 UTC
+Architectures: amd64
+Components: main
+Description: fast-rdp-server for Ubuntu 26.04 (resolute), testing channel (main branch)
+MD5Sum:
+ 359bcbebfcb761d0da8e418b08f4947b 14373 main/binary-amd64/Packages
+ 354eaa66249f5829c67c83ed6f851157 4866 main/binary-amd64/Packages.gz
+ e94dd761407c74abd7216dba57dbbc0b 171 main/binary-amd64/Release
+SHA1:
+ 145440ff9437413ede4673acd5f0e030b68808b3 14373 main/binary-amd64/Packages
+ 22b42673939919b66d049a618b4a28e97a465a91 4866 main/binary-amd64/Packages.gz
+ 9d0d3fc0d12c8f8a15e0d5c4624423495135d951 171 main/binary-amd64/Release
+SHA256:
+ 15bb7be1b26cfab1bf77ed2ab0efe3e55379536abad8c5ab288630db522f8cb5 14373 main/binary-amd64/Packages
+ 5f05d0c168f2a7ddccb9f1e25ef7d1e39e78a25d22474fe2a966f433d8919d86 4866 main/binary-amd64/Packages.gz
+ d56cd0d54b3b377768b8c1301ba901eaa2b8b82179061eb99ba0f49746a6e8c8 171 main/binary-amd64/Release
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTSJs+cPXcbvoZ0bYj3kwvNp/ZC3QUCayVrXwAKCRD3kwvNp/ZC
+3Xk0APwJu6cs5/qf8TZ9i0EFRWwzI52qx3/pUSsGZktDoe5/0gEAqT7csTIUUiPD
+iVWAnCg5fsP1fs9HTBx/lsXI5JgSWgY=
+=VD+L
+-----END PGP SIGNATURE-----
