@@ -22,18 +22,22 @@ path no longer frees the context itself, which would now free it twice.
 
 TestFreeRDPProxyContext checks the new rule: clearing the pointer frees
 nothing, proxy_data_free() frees the context exactly once.
+
+Since 3.35.0 proxy_data_get_client_context() returns with proxyData
+locked (upstream #14513); the test gives the lock back with
+proxy_data_return_client_context().
 ---
- server/proxy/pf_client.c                    |  9 ++++---
- server/proxy/pf_context.c                   | 10 ++++++--
- server/proxy/pf_server.c                    |  7 +++---
- server/proxy/test/TestFreeRDPProxyContext.c | 26 ++++++++++-----------
- 4 files changed, 28 insertions(+), 24 deletions(-)
+ server/proxy/pf_client.c                    |  9 +++---
+ server/proxy/pf_context.c                   | 10 +++++--
+ server/proxy/pf_server.c                    |  7 ++---
+ server/proxy/test/TestFreeRDPProxyContext.c | 31 ++++++++++++---------
+ 4 files changed, 33 insertions(+), 24 deletions(-)
 
 diff --git a/server/proxy/pf_client.c b/server/proxy/pf_client.c
-index b2e0fd8..9885ffd 100644
+index d679fae..bd8e94b 100644
 --- a/server/proxy/pf_client.c
 +++ b/server/proxy/pf_client.c
-@@ -1460,11 +1460,10 @@ DWORD WINAPI pf_client_start(LPVOID arg)
+@@ -1463,11 +1463,10 @@ DWORD WINAPI pf_client_start(LPVOID arg)
  		rc = pf_client_thread_proc(pc);
  	freerdp_client_stop(&pc->cctx.context);
  
@@ -50,10 +54,10 @@ index b2e0fd8..9885ffd 100644
  	return rc;
  }
 diff --git a/server/proxy/pf_context.c b/server/proxy/pf_context.c
-index a9df864..2fcf728 100644
+index 0d84d91..352d6cc 100644
 --- a/server/proxy/pf_context.c
 +++ b/server/proxy/pf_context.c
-@@ -386,7 +386,13 @@ void proxy_data_set_client_context(proxyData* pdata, pClientContext* context)
+@@ -392,7 +392,13 @@ void proxy_data_set_client_context(proxyData* pdata, pClientContext* context)
  	WINPR_ASSERT(pdata);
  	pdata->pc = (rdpContext*)context;
  	if (context)
@@ -67,7 +71,7 @@ index a9df864..2fcf728 100644
  }
  
  pClientContext* proxy_data_get_client_context(proxyData* pdata)
-@@ -427,8 +433,8 @@ void proxy_data_free(proxyData* pdata)
+@@ -449,8 +455,8 @@ void proxy_data_free(proxyData* pdata)
  	if (pdata->modules_info)
  		HashTable_Free(pdata->modules_info);
  
@@ -79,10 +83,10 @@ index a9df864..2fcf728 100644
  	if (pintdata->pc)
  		freerdp_client_context_free(&pintdata->pc->cctx.context);
 diff --git a/server/proxy/pf_server.c b/server/proxy/pf_server.c
-index a6cf1c8..df64aa1 100644
+index 9d810fe..c7d54d8 100644
 --- a/server/proxy/pf_server.c
 +++ b/server/proxy/pf_server.c
-@@ -375,8 +375,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
+@@ -382,8 +382,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
  	if (!pf_modules_run_hook(pdata->module, HOOK_TYPE_SERVER_POST_CONNECT, pdata, peer))
  		goto fail;
  
@@ -93,7 +97,7 @@ index a6cf1c8..df64aa1 100644
  	pdata->client_thread = CreateThread(nullptr, 0, pf_client_start, pc, 0, nullptr);
  	if (!pdata->client_thread)
  	{
-@@ -387,9 +387,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
+@@ -394,9 +394,8 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
  	return TRUE;
  
  fail:
@@ -105,7 +109,7 @@ index a6cf1c8..df64aa1 100644
  }
  
 diff --git a/server/proxy/test/TestFreeRDPProxyContext.c b/server/proxy/test/TestFreeRDPProxyContext.c
-index f4c9f5d..b9ff52d 100644
+index f4c9f5d..1294cf6 100644
 --- a/server/proxy/test/TestFreeRDPProxyContext.c
 +++ b/server/proxy/test/TestFreeRDPProxyContext.c
 @@ -15,9 +15,9 @@ static void counting_client_free(freerdp* instance, rdpContext* context)
@@ -121,12 +125,15 @@ index f4c9f5d..b9ff52d 100644
  int TestFreeRDPProxyContext(WINPR_ATTR_UNUSED int argc, WINPR_ATTR_UNUSED char* argv[])
  {
  	int rc = -1;
-@@ -47,21 +47,21 @@ int TestFreeRDPProxyContext(WINPR_ATTR_UNUSED int argc, WINPR_ATTR_UNUSED char*
+@@ -47,21 +47,26 @@ int TestFreeRDPProxyContext(WINPR_ATTR_UNUSED int argc, WINPR_ATTR_UNUSED char*
  	pc->cctx.context.instance->pClientEntryPoints->ClientFree = counting_client_free;
  
  	proxy_data_set_client_context(pdata, pc);
 -	if (proxy_data_get_client_context(pdata) != pc)
-+	const BOOL stored = (proxy_data_get_client_context(pdata) == pc);
++	/* Since 3.35.0 the getter returns with proxyData locked; give the lock back. */
++	pClientContext* got = proxy_data_get_client_context(pdata);
++	proxy_data_return_client_context(pdata, got);
++	const BOOL stored = (got == pc);
 +	pc = nullptr; /* owned by pdata from here on */
 +	if (!stored)
  		goto fail;
@@ -139,7 +146,9 @@ index f4c9f5d..b9ff52d 100644
 -
 +	/* Simulate the client thread terminating: it only clears the pointer. */
 +	proxy_data_set_client_context(pdata, nullptr);
-+	if (proxy_data_get_client_context(pdata) != nullptr)
++	got = proxy_data_get_client_context(pdata);
++	proxy_data_return_client_context(pdata, got);
++	if (got != nullptr)
 +		goto fail;
  	if (client_free_count != 0)
  		goto fail;

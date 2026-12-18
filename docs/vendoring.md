@@ -9,7 +9,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
-| FreeRDP | 3.34.2 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
+| FreeRDP | 3.35.0 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
 | xrdp | 0.10.7 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
@@ -250,6 +250,29 @@ The module needs no change: it reads `pdata->pc` only on the peer thread
 `ainput` is now filtered by `[Input] Mouse` and the camera by its enumerator channel;
 fastrdp's `proxy.ini` sets both to `true`, so drdynvc stays in passthrough. Build and
 all e2e suites: CI only (no local build).
+
+2026-12-18, `3.35.0-1` (feature and bug-fix release): the tarball's sha256 matches
+upstream's published checksum. 0005's `sspi.h` hunk needed fuzz (upstream added
+`SECPKG_ATTR_WINPR_NTLM_RGUARD_KEY` 1203 next to it) and was refreshed, as were the
+patches that applied with offsets; `fetch.sh` now applies the series with `--fuzz=0` and
+no offsets. None of the patched code is fixed upstream; the 3.34.2 client context leak
+(`0011`) is unchanged. Upstream #14513 makes `proxy_data_get_client_context()` return
+with proxyData locked (released by the new `proxy_data_return_client_context()`); only
+`0011`'s test calls it and now gives the lock back, the module reads `pdata->pc`
+directly ([patches/freerdp/README.md](../patches/freerdp/README.md)). Other changes on
+fastrdp's path: drdynvc create requests for a channel id still in use are dropped,
+rdpdr handles an empty computer name, `proxy.ini` lists are parsed strictly (white
+space or quotes are an error; fastrdp's are empty or `fastrdp`), `[Target] TlsSecLevel`
+now applies to every target but only raises the level (fastrdp sets 1 against the
+default 2, so the back-end hop stays at 2, as before when it applied only to
+`FixedTarget`). `peer.c` refuses unencrypted PDUs under RDP security and now takes the
+NLA identity for HYBRID_EX; fastrdp's proxy enables neither. The Soft-Sync timeout is
+in the multitransport (UDP) server, which fastrdp does not offer.
+Tested here (Ubuntu 26.04 sandbox, no root; build deps extracted from .debs): the
+patched build with `BUILD_TESTING=ON`, no compiler warnings in patched files but
+upstream deprecations; FreeRDP's ctest 204/204 (incl. `TestFreeRDPProxyContext`);
+`run.sh` 130/130, `run_nla.sh` 24/24, `run_smartcard.sh` 6/6 with p11-kit and with
+SoftHSM directly. Not run here: `run_journald.sh` (needs root or user namespaces).
 
 Not tested here: installing the packages and running them on a real host, and the
 Ansible build path on a real host. CI covers clean-container builds.

@@ -29,14 +29,14 @@ keeps one key set per account. Keep trying the service principal
 itself, which works where it is a principal of its own (MIT, FreeIPA).
 When neither works, say what the keytab is missing.
 ---
- winpr/libwinpr/sspi/Kerberos/kerberos.c | 91 +++++++++++++++++++++----------
+ winpr/libwinpr/sspi/Kerberos/kerberos.c | 91 ++++++++++++++++++-------
  1 file changed, 68 insertions(+), 23 deletions(-)
 
 diff --git a/winpr/libwinpr/sspi/Kerberos/kerberos.c b/winpr/libwinpr/sspi/Kerberos/kerberos.c
-index aee9457..9d8d80a 100644
+index 185be43..4baa419 100644
 --- a/winpr/libwinpr/sspi/Kerberos/kerberos.c
 +++ b/winpr/libwinpr/sspi/Kerberos/kerberos.c
-@@ -1487,6 +1487,43 @@ cleanup:
+@@ -1555,6 +1555,43 @@ cleanup:
  	return ret;
  }
  
@@ -80,7 +80,7 @@ index aee9457..9d8d80a 100644
  WINPR_ATTR_NODISCARD
  static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, krb5_creds* creds)
  {
-@@ -1526,35 +1563,43 @@ static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, kr
+@@ -1599,35 +1636,43 @@ static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, kr
  #endif
  
  	/*

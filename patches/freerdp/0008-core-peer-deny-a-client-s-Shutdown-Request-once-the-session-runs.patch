@@ -30,10 +30,10 @@ is closed at once, as until now.
  1 file changed, 24 insertions(+)
 
 diff --git a/libfreerdp/core/peer.c b/libfreerdp/core/peer.c
-index d2d671d..16c6585 100644
+index 3f9f4ff..971fd5e 100644
 --- a/libfreerdp/core/peer.c
 +++ b/libfreerdp/core/peer.c
-@@ -327,6 +327,19 @@ static BOOL freerdp_peer_check_fds(freerdp_peer* peer)
+@@ -338,6 +338,19 @@ static BOOL freerdp_peer_check_fds(freerdp_peer* peer)
  	return (status >= 0);
  }
  
@@ -53,7 +53,7 @@ index d2d671d..16c6585 100644
  WINPR_ATTR_NODISCARD
  static state_run_t peer_recv_data_pdu(freerdp_peer* client, wStream* s,
                                        WINPR_ATTR_UNUSED UINT16 totalLength)
-@@ -389,6 +402,17 @@ static state_run_t peer_recv_data_pdu(freerdp_peer* client, wStream* s,
+@@ -400,6 +413,17 @@ static state_run_t peer_recv_data_pdu(freerdp_peer* client, wStream* s,
  			return STATE_RUN_CONTINUE; // State changed, trigger rerun
  
  		case DATA_PDU_TYPE_SHUTDOWN_REQUEST:
