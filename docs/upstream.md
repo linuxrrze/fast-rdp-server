@@ -194,8 +194,13 @@ pull request**. Items marked *to do* must be done before submitting.
 
 - **Rebase onto `devel`** (*to do*). On devel `5943357a54` (2026-10-14), all hunks
   in `xrdp/` apply, some with offsets. Only `configure.ac` conflicts: 2 of 3 hunks,
-  the `--enable-ffmpeg` option and the summary line.
-- **Relation to `xrdp_accel_assist`** (devel, unreleased). That helper encodes with
+  the `--enable-ffmpeg` option and the summary line. Rechecked 2026-12-22 on devel
+  `0b58308` (2026-12-21): still only those two `configure.ac` hunks fail, because
+  upstream's `--enable-nvenc` and `--enable-accel` options now sit where
+  `--enable-ffmpeg` goes. On the `v0.10` branch (`e8de51b`, 13 commits after
+  v0.10.7) the patch applies cleanly, so the next 0.10.x needs no refresh.
+- **Relation to `xrdp_accel_assist`** (devel, unreleased; built with
+  `--enable-nvenc`, which also turns on `--enable-accel`). That helper encodes with
   NVENC only and takes frames zero-copy from GLX/EGL. This patch encodes inside the
   xrdp process from the NV12 frames xorgxrdp already sends for x264, and covers
   VA-API (Intel/AMD), QSV and NVENC through FFmpeg. The two are complementary:
@@ -203,7 +208,10 @@ pull request**. Items marked *to do* must be done before submitting.
   to Intel/AMD and to setups without `accel_assist`. Ask the maintainers whether
   they prefer this as a separate `h264_encoder` or as a VA-API backend for
   `accel_assist` (EGL → dma-buf → VA surface, no CPU copy). The latter is more
-  work, but would be the natural long-term design.
+  work, but would be the natural long-term design. Once fastrdp moves to the
+  release made from devel (0.11), the two NVENC paths overlap: decide then whether
+  `fastrdp-xrdp` keeps NVENC through this patch or uses upstream's, and keep FFmpeg
+  for VA-API and QSV either way.
 - **Tests in xrdp's own suite** (*to do*): `tests/xrdp/gfx/gfx_h264_encoder_ffmpeg.toml`
   plus `test_tconfig.c` cases for the `[ffmpeg]` sections (defaults, per connection
   type, invalid values), alongside the existing x264/openh264 fixtures.
