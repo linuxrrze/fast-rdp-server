@@ -1,3 +1,35 @@
+fast-rdp-server (0.7.16) unstable; urgency=medium
+
+  * fastrdp-xrdp 0.10.7+xorgxrdp0.10.5-1: xrdp 0.10.7, a security release
+    (43 CVEs and 4 further advisories). It also reworks GFX resizing and
+    fixes fragmented DRDYNVC PDUs, planar codec alpha and a resize loop
+    with the display channel.
+  * xrdp.ini: runtime_user and runtime_group are now mandatory when xrdp
+    runs as root. fastrdp's xrdp.ini already sets both to xrdp; check an
+    edited /etc/xrdp/xrdp.ini before upgrading. The listener stays root,
+    each connection drops to runtime_user (listener_user = "root" in
+    broker.toml stays right, only its comment changed).
+  * fastrdp-freerdp3 3.35.0-1: FreeRDP 3.35.0. Before it, 3.34.1-1 and
+    3.34.2-1 (bug and regression fixes: a server-side virtual channel
+    queue leak, stricter parsing, drdynvc fragment tracking in
+    freerdp-proxy, sensitive buffers zeroed before they are freed).
+  * Proxy: freerdp-proxy since 3.34.2 leaks the back-end client context on
+    every connection; new patch 0011 frees it again.
+  * proxy.ini: FreeRDP 3.35 parses channel and module lists strictly
+    (white space or quotes in them are an error); check an edited
+    /etc/fastrdp/proxy.ini. Since 3.34.2 [Input] Mouse also filters the
+    ainput channel (true in fastrdp's proxy.ini).
+  * CI: packages.yml also runs every Monday against the current Ubuntu and
+    Debian archives, without publishing; cached vendored builds are
+    rebuilt when their build dependencies change there. New weekly
+    upstream watch (make upstream-watch): new releases, security
+    advisories and whether the patches still apply.
+    softprops/action-gh-release 3.0.6.
+  * Docs: xrdp devel's own NVENC support overlaps the FFmpeg encoder patch
+    (upstream.md); vendoring.md and packaging.md cover the weekly checks.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Wed, 23 Dec 2026 21:30:08 +0100
+
 fast-rdp-server (0.7.15) unstable; urgency=medium
 
   * fastrdp-freerdp3 3.34.0-1: FreeRDP 3.34.0 (its security advisories are
