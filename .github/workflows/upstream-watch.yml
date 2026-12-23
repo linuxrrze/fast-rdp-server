@@ -1,0 +1,30 @@
+# Weekly upstream watch for the vendored sources (third_party/upstream-watch.py,
+# docs/vendoring.md "Upstream watch"): newer releases with their url and sha256 and the
+# patch series tried on them, the series on upstream's development heads, and security
+# advisories affecting the pinned versions. A run that needs attention fails, so GitHub
+# notifies; the development heads only give warnings. Findings are annotations and the
+# job summary (readable without signing in).
+name: upstream watch
+
+on:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: upstream watch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: third_party/upstream-watch.py
+        env:
+          # read-only, for the API rate limit of the advisory lookups
+          GITHUB_TOKEN: ${{ github.token }}
+        run: third_party/upstream-watch.py

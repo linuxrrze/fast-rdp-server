@@ -181,7 +181,11 @@ dir=$(packaging/ci/prepare-vendored.sh xrdp /tmp/vendored)   # likewise for fast
    (`make test-xrdp-encoder`) against the built tree. Cached with `actions/cache`;
    the key is the upstream sha256 value(s) from `sources.yml` plus the hashes of
    `patches/<name>/**`, `packaging/<name>/**`, `third_party/build-<name>.sh`,
-   `fetch.sh` and the CI scripts. A cache hit reuses the identical `.deb`s.
+   `fetch.sh` and the CI scripts, plus the distribution side:
+   `packaging/ci/build-deps-key.sh` lists the version apt would install now of every
+   Build-Depends package, the toolchain and lintian (the list is in the job log). A
+   cache hit reuses the identical `.deb`s; a distribution update of any build
+   dependency (a new Xorg video ABI, a libavcodec or OpenSSL update) rebuilds.
 3. **build** (per distro): installs the vendored `fastrdp-freerdp3`, builds
    `fast-rdp-server`, runs lintian (`--fail-on error`), then installs **all**
    packages in the container and runs `tests/packaging/check-installed.sh` (users
@@ -197,6 +201,18 @@ dir=$(packaging/ci/prepare-vendored.sh xrdp /tmp/vendored)   # likewise for fast
    `pages` workflow on `main`, which deploys that tree to GitHub Pages and waits until
    the site serves it (see [Pages](#pages)); for tags also attaches the `.deb`s and the
    source archives to a GitHub release.
+
+**Distribution drift.** The workflow also runs every Monday (`schedule`, 05:17 UTC)
+on `main`, without publishing: tests, vendored builds, install test and e2e suites
+against the archives as they are that day. An Ubuntu or Debian update that breaks a
+build, the install or a login then fails that run, and GitHub sends its failure
+notice, instead of surfacing on the next push. The vendored packages are rebuilt
+whenever their build dependencies changed (cache key above).
+
+**Upstream watch.** `.github/workflows/upstream-watch.yml` runs
+`third_party/upstream-watch.py` every Monday (05:43 UTC, and by hand with *Run
+workflow*): newer upstream releases, the patch series on them and on upstream's
+development heads, and security advisories. Details: [vendoring.md](vendoring.md#upstream-watch).
 
 ### Publishing: concurrency and retry
 

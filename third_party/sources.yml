@@ -5,18 +5,27 @@
 # Keep the format flat ("name:" then two-space "key: value" lines): fetch.sh parses it
 # without a YAML library. Bump version, url and sha256 together, then run
 # `third_party/fetch.sh <name> <dir>` to check that the series still applies.
+#
+# repo and watch are for third_party/upstream-watch.py (weekly in CI): repo is the git
+# repository whose release tags and security advisories are checked; watch lists the
+# branches (development heads) the series is tried on.
 freerdp:
   version: 3.35.0
   url: https://github.com/FreeRDP/FreeRDP/releases/download/3.35.0/freerdp-3.35.0.tar.gz
   sha256: 573106e98d0a5cc74d7321ac0966bc0a73a5e02f2c0acca72a2de30fbe39acb8
   patches: patches/freerdp/series
+  repo: https://github.com/FreeRDP/FreeRDP
+  watch: master
 xrdp:
   version: 0.10.7
   url: https://github.com/neutrinolabs/xrdp/releases/download/v0.10.7/xrdp-0.10.7.tar.gz
   sha256: 0db1c3a492f4533708202b20232521e8d5654738afe4656d63a4da70c75cc896
   patches: patches/xrdp/series
+  repo: https://github.com/neutrinolabs/xrdp
+  watch: v0.10 devel
 xorgxrdp:
   version: 0.10.5
   url: https://github.com/neutrinolabs/xorgxrdp/releases/download/v0.10.5/xorgxrdp-0.10.5.tar.gz
   sha256: a5d03435f0ef48bf3d5010e63d9264f2334e7063cba3ecd8d4c0a15616a4f712
   patches: ""
+  repo: https://github.com/neutrinolabs/xorgxrdp

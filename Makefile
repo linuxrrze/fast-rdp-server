@@ -2,7 +2,7 @@
 # Overview of every test, what it guards and where CI runs it: tests/README.md.
 .PHONY: deb test-xrdp-encoder test-wlroots test test-all test-broker test-webgate test-pam test-gpu \
 	test-scripts test-publish test-ansible test-proxy-module test-e2e test-e2e-nla test-e2e-smartcard \
-	test-e2e-smartcard-softhsm test-e2e-journald check-krb5-spnego perf-tools perf-proxy lint lint-ci test-docs \
+	test-e2e-smartcard-softhsm test-e2e-journald check-krb5-spnego perf-tools perf-proxy lint lint-ci test-docs upstream-watch \
 	test-keycloak test-prototypes test-lab
 
 test: test-broker test-webgate test-pam test-proxy-module test-gpu test-prototypes test-lab lint
@@ -62,8 +62,9 @@ test-proxy-module:
 test-gpu:
 	cd tests/gpu && python3 -m unittest test_session_report
 
-test-scripts:   # fetch.sh, build-key.sh, build-xrdp.sh site config, fastrdp-defaults + maintainer scripts, packaging/ci/*.sh, TERMSRV helpers, base role's package check; dpkg-dev curl patch xz-utils git
+test-scripts:   # fetch.sh, upstream-watch.py, build-key.sh, build-xrdp.sh site config, fastrdp-defaults + maintainer scripts, packaging/ci/*.sh, TERMSRV helpers, base role's package check; dpkg-dev curl patch xz-utils git
 	tests/packaging/test_fetch.sh
+	tests/packaging/test_upstream_watch.sh
 	tests/packaging/test_build_key.sh
 	tests/packaging/test_ci_scripts.sh
 	tests/packaging/test_publish_gh_pages.sh
@@ -72,6 +73,12 @@ test-scripts:   # fetch.sh, build-key.sh, build-xrdp.sh site config, fastrdp-def
 	tests/packaging/test_xrdp_site_config.sh
 	tests/packaging/test_defaults.sh
 	python3 -m unittest -v tests/identity/test_termsrv_helpers.py
+
+# Newer upstream releases, the patch series on them and on the development heads,
+# security advisories (docs/vendoring.md "Upstream watch"); network, git, patch.
+# GITHUB_TOKEN raises the API rate limit. Exit 1 = something to do.
+upstream-watch:
+	third_party/upstream-watch.py
 
 test-publish:   # packaging/apt/publish.sh + apt-get update; reprepro gnupg dpkg-dev apt
 	tests/packaging/test_publish.sh

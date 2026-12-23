@@ -4,6 +4,8 @@
 #   pull requests         tests + package builds (+ lintian) + e2e against the builds
 #   push to main          ... + publish suites <codename>-testing
 #   push of tag vX.Y[.Z]  ... + publish suites <codename>-stable + GitHub release
+#   weekly (Monday)       tests, builds, e2e against the current distribution archives
+#                         (distribution drift), no publish
 #
 # All tests live in this one workflow: the e2e suites need the vendored FreeRDP
 # artifact, the xrdp encoder test needs the vendored xrdp build tree, and publishing
@@ -16,6 +18,12 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # Distribution drift (docs/packaging.md "CI"): every job once a week against the
+  # current archives, so an update in Ubuntu or Debian that breaks a build, the
+  # install or the e2e suites fails here and not on the next push. publish runs on
+  # push only.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -93,9 +101,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Cache key (upstream sha256 + patches + packaging)
+      - name: Cache key (upstream sha256 + patches + packaging + distribution build deps)
         id: key
         run: |
+          # the candidate versions of the build dependencies: a distribution update of
+          # any of them rebuilds (the list is in the log, to compare two runs)
+          deps=$(packaging/ci/build-deps-key.sh packaging/${{ matrix.pkg }}/debian/control)
+          printf '%s\n' "$deps"
+          echo "deps=$(printf '%s' "$deps" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           case ${{ matrix.pkg }} in
             freerdp) sums=$(third_party/fetch.sh freerdp --print sha256) ;;
             xrdp) sums="$(third_party/fetch.sh xrdp --print sha256)-$(third_party/fetch.sh xorgxrdp --print sha256)" ;;
@@ -108,6 +121,7 @@ jobs:
           path: vendored-out
           key: >-
             vendored-${{ matrix.codename }}-${{ matrix.pkg }}-${{ steps.key.outputs.sums }}-${{
+            steps.key.outputs.deps }}-${{
             hashFiles(format('patches/{0}/**', matrix.pkg), format('packaging/{0}/**', matrix.pkg),
             format('third_party/build-{0}.sh', matrix.pkg), 'third_party/fetch.sh',
             'packaging/ci/prepare-vendored.sh', 'packaging/ci/set-version.sh',

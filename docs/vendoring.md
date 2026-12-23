@@ -91,7 +91,8 @@ build is untested.
 ## Updating a dependency
 
 1. Bump `version`, `url` and `sha256` in `third_party/sources.yml`. Use upstream's
-   published checksum and compare it with `sha256sum`.
+   published checksum and compare it with `sha256sum` (the [upstream watch](#upstream-watch)
+   prints the new `url` and the `sha256` of what it downloaded).
 2. `third_party/fetch.sh <name> /tmp/x` shows whether every patch still applies.
    Refresh a patch that applies only with an offset, or fix it if it fails.
 3. Add a changelog entry in `packaging/<freerdp|xrdp>/debian/changelog`. A change to the patches
@@ -105,6 +106,27 @@ build is untested.
    The last command exercises the slot id fix (SoftHSM without p11-kit).
 5. Once a patch is in an upstream release, delete it from the series. When a series
    is empty and the distributions ship that release, drop the vendored package.
+
+## Upstream watch
+
+`third_party/upstream-watch.py` (`make upstream-watch`; weekly in CI,
+`.github/workflows/upstream-watch.yml`) checks each source in `sources.yml`:
+
+| Check | Source of truth | Result |
+|---|---|---|
+| **Release** | release tags of `repo` with the prefix of the pinned tag (`v` for xrdp), digits and dots only (no `-rc`) | a newer one is *attention*: its `url` and `sha256` for step 1 above, then the series on its tarball |
+| **Development heads** | the branches in `watch` (FreeRDP `master`; xrdp `v0.10`, the next 0.10.x, and `devel`, the next major) | the series on each head: *warning* only, early notice of what the next release breaks |
+| **Advisories** | GitHub security advisories of `repo` | one whose affected range includes the pinned `version` is *attention*. When the range cannot be read (it is free text: `<- 3.33.1` has been seen), a newer fix in the same major line from `patched_versions` counts as affected; otherwise it is listed for a manual check if it was published in the last 14 days (`--days`) |
+
+The series is applied in order, as `fetch.sh` does. Each patch is **clean**,
+**offset** (applies with an offset or fuzz: refresh it, step 2), **upstream** (applies
+in reverse: fixed upstream, drop it, step 5) or **FAILS** (the later patches are still
+tried).
+
+Exit status 1 means attention: the CI run fails, so GitHub sends a notice. Findings are
+annotations and the job summary of the run, which can be read without signing in.
+Exit 2: a network error, or advisories that could not be read (the GitHub API allows
+60 requests an hour without `GITHUB_TOKEN`; the rest is still reported).
 
 ## Tested (2026-10-19, Ubuntu 26.04 sandbox, no root; extracted build deps)
 

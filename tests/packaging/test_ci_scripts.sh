@@ -4,6 +4,7 @@
 # SPDX-FileCopyrightText: 2026 Marcel Ritter <marcel@linux-ng.de>
 # packaging/ci helpers, hermetic (small fake upstream tarballs, file:// URLs):
 #   check-build-deps.sh   negative case and version constraints
+#   build-deps-key.sh     Build-Depends parsing, candidate versions (fake apt-cache), drift
 #   prepare-vendored.sh   tree layout, changelog/sources.yml mismatch refused
 #   set-version.sh        changelog entry, version ordering stable < testing < next
 #   upstream-version.sh   tag and main versions, pre-release tags refused
@@ -84,6 +85,63 @@ check "build-freerdp --deps: no libfido2 by default" bash -c '! "$0" --deps | gr
 check "build-freerdp --deps: libfido2/libcbor with FASTRDP_FREERDP_WEBAUTHN=1" bash -c \
     'FASTRDP_FREERDP_WEBAUTHN=1 "$0" --deps | grep -w libfido2-dev | grep -qw libcbor-dev' \
     "$REPO/third_party/build-freerdp.sh"
+
+# --- build-deps-key.sh (a fake apt-cache: candidates from $T/cands, "name version")
+BK=$REPO/packaging/ci/build-deps-key.sh
+mkdir -p "$T/aptbin"
+cat > "$T/aptbin/apt-cache" <<'EOF'
+#!/bin/sh
+# apt-cache policy NAME...: a block per known name, as apt prints it
+[ "$1" = policy ] || exit 1
+shift
+for n; do
+    v=$(awk -v n="$n" '$1 == n { print $2 }' "$CANDS")
+    [ -n "$v" ] || continue
+    printf '%s:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$n" "$v"
+done
+EOF
+chmod +x "$T/aptbin/apt-cache"
+cat > "$T/ctl" <<'EOF'
+Source: demo
+# = a comment line in the field
+Build-Depends:
+ debhelper-compat (= 13),
+ libfoo-dev (>= 1.2) [amd64] <!nocheck>,
+ libbar-dev | libbar2-dev,
+ python3:any,
+ ${misc:Pre-Depends},
+Build-Depends-Indep: docthing
+Standards-Version: 4.7.2
+
+Package: demo
+Depends: notabuilddep
+EOF
+printf 'libfoo-dev 1.3-1\nlibbar2-dev 2.0-1\npython3 3.14.2-1\ngcc 4:15.2.0-5\n' > "$T/cands"
+key() { env PATH="$T/aptbin:$PATH" CANDS="$T/cands" "$BK" "$@"; }
+expect_exit 0 "build-deps-key: runs" key "$T/ctl" extra-pkg
+output_has "build-deps-key: candidate of a versioned, arch-limited, profiled dep" "^libfoo-dev 1\.3-1$"
+output_has "build-deps-key: both alternatives" "^libbar-dev \(none\)$"
+output_has "build-deps-key: the alternative's candidate" "^libbar2-dev 2\.0-1$"
+output_has "build-deps-key: :any stripped" "^python3 3\.14\.2-1$"
+output_has "build-deps-key: Build-Depends-Indep" "^docthing \(none\)$"
+output_has "build-deps-key: toolchain" "^gcc 4:15\.2\.0-5$"
+output_has "build-deps-key: extra package" "^extra-pkg \(none\)$"
+output_lacks "build-deps-key: binary paragraph ignored" "notabuilddep"
+output_lacks "build-deps-key: substvars ignored" "misc"
+output_lacks "build-deps-key: comment ignored" "comment"
+cp "$T_OUT" "$T/keyout"
+check "build-deps-key: sorted, no duplicates" sort -c -u "$T/keyout"
+k1=$(key "$T/ctl" | sha256sum)
+sed -i 's/^libfoo-dev 1.3-1$/libfoo-dev 1.3-1ubuntu0.1/' "$T/cands"
+k2=$(key "$T/ctl" | sha256sum)
+check "build-deps-key: a distribution update changes the key" test "$k1" != "$k2"
+check "build-deps-key: the same archive gives the same key" test "$k2" = "$(key "$T/ctl" | sha256sum)"
+: > "$T/cands"
+expect_exit 3 "build-deps-key: empty package lists refused" key "$T/ctl"
+output_has "build-deps-key: says to run apt-get update" "apt-get update"
+expect_exit 2 "build-deps-key: usage" "$BK"
+printf 'Source: x\n' > "$T/ctl2"
+expect_exit 2 "build-deps-key: no Build-Depends refused" key "$T/ctl2"
 
 # --- prepare-vendored.sh
 PV=$C/packaging/ci/prepare-vendored.sh
