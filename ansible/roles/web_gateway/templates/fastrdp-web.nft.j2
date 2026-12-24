@@ -8,4 +8,12 @@ table inet fastrdp_web {
         type filter hook input priority filter; policy accept;
         iifname != "lo" tcp dport { 4822, 8080, 8090 } ct state new drop
     }
+
+    # The webgate (8090) on loopback: only nginx (workers: www-data, a fixed account of
+    # Debian and Ubuntu) and root. Users of the desktops on this host cannot hold its
+    # connections open or talk to it around nginx (rate limits, access log).
+    chain output {
+        type filter hook output priority filter; policy accept;
+        oifname "lo" tcp dport 8090 ct state new meta skuid != { "www-data", "root" } reject with tcp reset
+    }
 }

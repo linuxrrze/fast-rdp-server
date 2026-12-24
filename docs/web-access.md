@@ -45,7 +45,9 @@ browser ──https──▶ nginx :443
 - Everything Guacamole-related stays on loopback:
   - guacd is forced to `-b 127.0.0.1`.
   - Tomcat (8080), guacd (4822) and the webgate (8090) are dropped on other
-    interfaces by nftables.
+    interfaces by nftables. On loopback the webgate (8090) takes connections only
+    from nginx (`www-data`) and root, so desktop users on the host cannot reach it
+    around nginx's rate limits.
   - nginx logs paths only, so OIDC codes and blobs never reach a log file; pages
     send `Referrer-Policy: no-referrer`.
 
@@ -459,6 +461,8 @@ mstsc / FreeRDP / kinit ──https POST /KdcProxy──▶ nginx :443   (POST o
 | `fastrdp_web_kdcproxy` | `false` | switch; needs `fastrdp_web_enabled: true` |
 | `fastrdp_web_kdcproxy_kdcs` | `[]` | KDCs as `host` or `host:port` (port 88 if none). `[]`: the SRV records `_kerberos._tcp.<realm in lower case>`, looked up on the host at every run (run the playbook again when the KDCs change) |
 | `fastrdp_web_kdcproxy_kpasswd` | `true` | also forward password changes (kpasswd, e.g. `kinit` with an expired password): `_kpasswd._tcp` SRV records, else port 464 of the KDCs |
+| `fastrdp_web_rate_per_minute`, `fastrdp_web_burst` | `600`, `200` | nginx `limit_req` for `/web/` per client address; more gets HTTP 429. Clients behind one NAT address share the limit |
+| `fastrdp_web_callback_rate_per_minute`, `fastrdp_web_callback_burst` | `60`, `60` | the same for the OIDC callback `/web/callback` (one request per sign-in, each asks the IdP) |
 | `fastrdp_web_kdcproxy_rate_per_minute`, `fastrdp_web_kdcproxy_burst` | `60`, `20` | nginx `limit_req` per client address; more gets HTTP 429. A login takes about 3 to 6 requests. Clients behind one NAT address share the limit |
 
 Packages: `python3-kdcproxy` (1.0.0) and `gunicorn` (Debian 13: 23.0.0, main; Ubuntu

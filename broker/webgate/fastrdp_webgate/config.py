@@ -158,9 +158,11 @@ def parse(raw: dict) -> Config:
                         ("oidc.issuer", cfg.oidc.issuer), ("oidc.client_id", cfg.oidc.client_id)):
         if not value:
             raise ConfigError(f"{name} is required")
-    if not cfg.webgate.public_url.startswith("https://") and "localhost" not in cfg.webgate.public_url \
-            and "127.0.0.1" not in cfg.webgate.public_url:
+    if not secure_url(cfg.webgate.public_url):
         raise ConfigError("webgate.public_url must be https://")
+    if not secure_url(cfg.oidc.issuer):
+        # the ID token's signature is not checked (oidc.py): everything rests on TLS to the IdP
+        raise ConfigError("oidc.issuer must be https://")
     if not (cfg.oidc.required_acr or cfg.oidc.required_amr_any or cfg.oidc.allow_without_mfa_proof):
         raise ConfigError("set oidc.required_acr or oidc.required_amr_any: web logins skip the "
                           "broker's MFA, so the IdP must prove it (or set allow_without_mfa_proof)")
@@ -200,6 +202,18 @@ def parse(raw: dict) -> Config:
 def _local_http(url: str) -> bool:
     """http:// only to this host (tests, a lab without TLS); like public_url."""
     return urllib.parse.urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def secure_url(url) -> bool:
+    """An https:// URL with a host, or http:// to this host only (_local_http: by the
+    parsed host name, so http://localhost.example.com is not local)."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return bool(parts.hostname) and (parts.scheme == "https" or (parts.scheme == "http" and _local_http(url)))
+    except ValueError:
+        return False
 
 
 def _check_notify(cfg: Config) -> None:

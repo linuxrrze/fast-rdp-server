@@ -1174,9 +1174,20 @@ def render_hosts(a):
     return "\n".join(out) + "\n"
 
 
+JINJA_MARKS = ("{{", "{%", "{#")
+
+
+def vault_scalar(value):
+    """A secret as a YAML string. One that contains a Jinja delimiter is tagged !unsafe:
+    Ansible would otherwise template it (a password such as 'Pa{{ss' fails the play with
+    a template error or arrives changed); !unsafe hands it on as it is."""
+    quoted = json.dumps(value, ensure_ascii=False)
+    return f"!unsafe {quoted}" if any(m in value for m in JINJA_MARKS) else quoted
+
+
 def render_vault(secrets):
     out = ["---"]
-    out.extend(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in secrets.items())
+    out.extend(f"{k}: {vault_scalar(v)}" for k, v in secrets.items())
     return "\n".join(out) + "\n"
 
 
@@ -1355,18 +1366,36 @@ def generate(a, out_root, force=False, password_file=None, vault_password=None, 
         write_vault(None, secrets, None)          # raises the explanation
     created = not inv_dir.exists()
     gv = inv_dir / "group_vars" / "all"
+    vault_path = gv / "vault.yml"
+    staged = []     # (temporary file, its final name)
+
+    def stage(final):
+        """Every file is written next to its final name first and renamed when all of
+        them are there: a failure (--force on an existing inventory) leaves the old
+        files as they were, not a new vault.yml with the old main.yml."""
+        tmp = final.with_name(f".{final.name}.new")
+        staged.append((tmp, final))
+        return tmp
+
     try:
         gv.mkdir(parents=True, exist_ok=True)
-        vault_path = gv / "vault.yml"
         vault_mode = None
         if secrets:     # first: if encryption fails, nothing else is written
-            vault_mode = write_vault(vault_path, secrets, vault_bin, password_file, vault_password, plaintext_ok)
-        elif vault_path.exists():
+            vault_mode = write_vault(stage(vault_path), secrets, vault_bin, password_file, vault_password,
+                                     plaintext_ok)
+        for final, text in ((inv_dir / "hosts.yml", render_hosts(a)), (gv / "main.yml", main_text),
+                            (inv_dir / "setup-answers.json", json.dumps(public_answers(a), indent=2) + "\n")):
+            stage(final).write_text(text)
+        for tmp, final in staged:
+            os.replace(tmp, final)
+        if not secrets and vault_path.exists():
             vault_path.unlink()
-        (inv_dir / "hosts.yml").write_text(render_hosts(a))
-        (gv / "main.yml").write_text(main_text)
-        (inv_dir / "setup-answers.json").write_text(json.dumps(public_answers(a), indent=2) + "\n")
-    except (SetupError, OSError):
+    except BaseException:
+        for tmp, _final in staged:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         if created:
             shutil.rmtree(inv_dir, ignore_errors=True)
         raise
@@ -1444,7 +1473,7 @@ def main(argv=None):
                                        plaintext_ok, vault_bin)
         print(next_steps(a, inv_dir, vault_mode, password_file))
         return 0
-    except SetupError as e:
+    except (SetupError, OSError) as e:     # OSError: a file that cannot be read or written
         print(f"fastrdp-setup: {e}", file=sys.stderr)
         return 2
     except (KeyboardInterrupt, EOFError):

@@ -1078,9 +1078,10 @@ for your values, or use Ansible for this part. In role order:
 7. Quadlets `/etc/containers/systemd/fastrdp-guacd.container` and
    `fastrdp-guacamole.container` from the role templates.
 8. `/etc/nftables.d/fastrdp-web.nft` from `fastrdp-web.nft.j2` (ports 4822, 8080, 8090
-   local only); `systemctl reload nftables`.
-9. `/etc/nginx/sites-available/fastrdp-web.conf` from `nginx-fastrdp-web.conf.j2`, link
-   it into `sites-enabled`, remove `sites-enabled/default`.
+   local only; 8090 on loopback only for `www-data` and root); `systemctl reload nftables`.
+9. `/etc/nginx/sites-available/fastrdp-web.conf` from `nginx-fastrdp-web.conf.j2` (with
+   its two `limit_req_zone` lines for `/web/` and `/web/callback`), link it into
+   `sites-enabled`, remove `sites-enabled/default`.
 10. `broker.toml` `[web] enabled = true`; `proxy.ini` `ServerTlsSecurity=true`, `AllowTls=true`,
     and without TLS logins for RDP clients `AllowTlsFrom=127.0.0.1,::1` (section 11).
 11. `systemctl daemon-reload`; `systemctl start fastrdp-guacd fastrdp-guacamole` (quadlets

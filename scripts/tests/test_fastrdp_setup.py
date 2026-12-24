@@ -428,6 +428,58 @@ class TestVault(SetupTestCase):
         self.assertIn("boom", err)
         self.assertFalse((self.out / "rdp1/group_vars/all/vault.yml").exists())
 
+    def test_secret_with_jinja_delimiters_is_unsafe(self):
+        """Ansible templates vault values: a secret with {{, {% or {# is tagged !unsafe and
+        reaches the roles as typed; any other secret is written as before."""
+        self.assertEqual(setup.render_vault({"vault_a": "plain {x} $1"}), '---\nvault_a: "plain {x} $1"\n')
+        for secret in ("Pa{{ss", "a{% b", "x{#y", 'q"{{ lookup(\'pipe\', \'id\') }}'):
+            with self.subTest(secret=secret):
+                line = setup.render_vault({"vault_a": secret}).splitlines()[1]
+                self.assertEqual(line, "vault_a: !unsafe " + json.dumps(secret))
+        inv, _ = self.generate(dict(LAB, join_password="Pa{{ss}}w0rd"))
+        plain = bytes.fromhex((inv / "group_vars/all/vault.yml").read_text().splitlines()[1]).decode()
+        self.assertIn('vault_fastrdp_join_password: !unsafe "Pa{{ss}}w0rd"', plain)
+
+    @unittest.skipUnless(yaml is not None, "PyYAML not installed")
+    def test_unsafe_secret_is_valid_yaml(self):
+        class Loader(yaml.SafeLoader):
+            pass
+        Loader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))
+        secrets = {"vault_a": 'Pa{{s"s\\', "vault_b": "plain"}
+        self.assertEqual(yaml.load(setup.render_vault(secrets), Loader=Loader), secrets)   # noqa: S506
+
+    def test_force_replaces_all_files_or_none(self):
+        """--force on an existing inventory: a failure while the files are written leaves
+        the old vault.yml, hosts.yml and main.yml, and no temporary file."""
+        inv, _ = self.generate(LAB)
+        files = [inv / "hosts.yml", inv / "group_vars/all/main.yml", inv / "group_vars/all/vault.yml",
+                 inv / "setup-answers.json"]
+        before = {f: f.read_bytes() for f in files}
+        changed = dict(LAB, join_password="another-Secret-9", desktops="xfce,mate", ssh_user="deploy")
+        write_text = Path.write_text
+
+        def failing(path, *args, **kwargs):
+            if path.name == ".main.yml.new":
+                raise OSError(28, "No space left on device")
+            return write_text(path, *args, **kwargs)
+        with mock.patch.object(Path, "write_text", failing):
+            rc, _o, err = self.run_tool(changed, "--force")
+        self.assertEqual(rc, 2)
+        self.assertIn("No space left on device", err)
+        self.assertEqual({f: f.read_bytes() for f in files}, before)
+        self.assertEqual([f.name for f in inv.rglob("*") if f.name.startswith(".")], [])
+        rc, _o, err = self.run_tool(changed, "--force")          # and without the failure: all new
+        self.assertEqual(rc, 0, err)
+        for f in files:
+            self.assertNotEqual(f.read_bytes(), before[f], f)
+        self.assertEqual([f.name for f in inv.rglob("*") if f.name.startswith(".")], [])
+        # no secrets any more: the old vault.yml goes, with the other files in place
+        a = dict(LAB, identity_provider="none")
+        a.pop("join_password")
+        self.assertEqual(self.run_tool(a, "--force")[0], 0)
+        self.assertFalse((inv / "group_vars/all/vault.yml").exists())
+        self.assertIn("fastrdp_identity_provider: none", (inv / "group_vars/all/main.yml").read_text())
+
     def test_no_secrets_no_vault(self):
         a = dict(LAB, identity_provider="none")
         a.pop("join_password")

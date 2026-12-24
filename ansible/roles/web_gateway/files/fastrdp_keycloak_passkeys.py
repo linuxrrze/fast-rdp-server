@@ -17,7 +17,11 @@ What it manages, and nothing else:
   2. the authentication flow <flow_alias> (default fastrdp-mfa), WITHOUT a Cookie step:
        Username Form, Password Form (skipped after a passkey), and a conditional
        sub-flow "second factor unless a passkey was used". The flow is rebuilt when
-       its structure differs; a flow of that name that is built in is refused;
+       its structure differs; a flow of that name that is built in is refused.
+       Rebuilding fails closed: the authenticators are checked first (an unknown id
+       changes nothing), then a "Deny access" step guards the flow until the new steps
+       are complete and verified. A run that fails in between leaves a flow that denies
+       every sign-in, never one that gives <acr> for a password alone;
   3. client policies: profile <profile_name> (auth-flow-enforcer -> flow, LoA) and
      policy <policy_name> (acr-condition <acr>). Other profiles and policies are kept:
      the PUT endpoints replace the whole list, so the lists are read, merged and
@@ -65,6 +69,9 @@ SECOND_FACTOR_DEFAULT = ["auth-otp-form", "webauthn-authenticator"]
 FORBIDDEN_IN_FLOW = {"auth-cookie", "conditional-user-configured", "allow-access-authenticator",
                      "identity-provider-redirector", "auth-spnego"}
 MEDIATIONS = ("conditional", "optional", "required", "silent", "none")
+# Top-level step of a flow while it is rebuilt (Run._rebuild): nobody passes a half-built flow.
+GUARD = "deny-access-authenticator"
+GUARD_ROW = (0, "exec", GUARD, "REQUIRED", None)
 
 
 class KeycloakError(Exception):
@@ -346,7 +353,9 @@ class Run:
         flows = {f["alias"]: f for f in self.api.call("GET", "/authentication/flows")}
         if alias in flows and flows[alias].get("builtIn"):
             raise KeycloakError(f"flow {alias!r} is a built-in flow; choose another flow_alias")
+        wanted = flow_wanted(s)
         if alias not in flows:
+            self._check_providers(alias, wanted)
             if not self.change(f"create flow {alias}"):
                 return
             self.api.call("POST", "/authentication/flows", {
@@ -355,21 +364,58 @@ class Run:
                                "no Cookie step. Managed by Ansible (keycloak_passkeys)."})
         else:
             actual = flow_actual(self.api, alias)
-            if actual == flow_wanted(s):
+            if actual == wanted:
                 return
+            self._check_providers(alias, wanted)
             forbidden = sorted({r[2] for r in actual if r[1] == "exec"} & FORBIDDEN_IN_FLOW)
             note = f" (removes {', '.join(forbidden)})" if forbidden else ""
             if not self.change(f"rebuild flow {alias}{note}"):
                 return
+        self._rebuild(alias, wanted, self._build_flow)
+
+    def _check_providers(self, alias: str, wanted: list[tuple]) -> None:
+        """Before a flow is built or rebuilt (check mode too): every authenticator it needs
+        exists in this Keycloak. A wrong id (fastrdp_keycloak_second_factors) is refused
+        here, while the flow is still as it was."""
+        known = {p.get("id") for p in self.api.call("GET", "/authentication/authenticator-providers") or []}
+        missing = sorted(({r[2] for r in wanted if r[1] == "exec"} | {GUARD}) - known)
+        if missing:
+            raise KeycloakError(f"flow {alias!r}: Keycloak has no authenticator {', '.join(missing)}; "
+                                "nothing was changed")
+
+    def _rebuild(self, alias: str, wanted: list[tuple], build) -> None:
+        """Replace the steps of flow `alias` by build()'s, failing closed: a REQUIRED "Deny
+        access" step (GUARD) is added before anything is removed and stays until the new
+        steps are verified (a REQUIRED step at the top level that always fails: the flow
+        denies wherever the step is). Whatever fails in between, the flow denies every sign-in
+        (the next run rebuilds it); it never lets a sign-in through with steps missing."""
+        try:
+            guard = self._add_exec(alias, GUARD, "REQUIRED")
             for e in self.api.call("GET", f"/authentication/flows/{q(alias)}/executions"):
-                if e["level"] == 0:  # removing a sub-flow execution removes its sub-flow
+                if e["level"] == 0 and e["id"] != guard:  # removing a sub-flow execution removes its sub-flow
                     self.api.call("DELETE", f"/authentication/executions/{q(e['id'])}")
-        self._build_flow()
+            build()
+            built = flow_actual(self.api, alias)
+            if built[:1] != [GUARD_ROW] or built[1:] != wanted:
+                raise KeycloakError(f"flow {alias!r} differs after building it: {flow_diff(built[1:], wanted)}")
+            self.api.call("DELETE", f"/authentication/executions/{q(guard)}")
+        except KeycloakError as exc:
+            try:
+                closed = GUARD_ROW in flow_actual(self.api, alias)
+            except KeycloakError:
+                closed = None
+            if closed is False:
+                raise        # the guard never became REQUIRED: no step was removed or added
+            raise KeycloakError(f"{exc}; flow {alias!r} is incomplete and "
+                                + ("denies" if closed else "could not be read back: it may deny")
+                                + " every sign-in (Deny access step) until a run succeeds") from None
 
     def _add_exec(self, parent: str, provider: str, requirement: str, config: dict | None = None,
-                  config_alias: str | None = None) -> None:
+                  config_alias: str | None = None) -> str:
+        """Append an execution to flow `parent`; its id."""
         self.api.call("POST", f"/authentication/flows/{q(parent)}/executions/execution", {"provider": provider})
-        self._set_requirement(parent, lambda e: e.get("providerId") == provider, requirement, config, config_alias)
+        return self._set_requirement(parent, lambda e: e.get("providerId") == provider, requirement, config,
+                                     config_alias)
 
     def _add_flow(self, parent: str, alias: str, requirement: str) -> None:
         self.api.call("POST", f"/authentication/flows/{q(parent)}/executions/flow",
@@ -378,7 +424,7 @@ class Run:
         self._set_requirement(parent, lambda e: e.get("authenticationFlow") and e.get("displayName") == alias,
                               requirement, None)
 
-    def _set_requirement(self, parent, match, requirement, config, config_alias=None) -> None:
+    def _set_requirement(self, parent, match, requirement, config, config_alias=None) -> str:
         execs = [e for e in self.api.call("GET", f"/authentication/flows/{q(parent)}/executions")
                  if e["level"] == 0 and match(e)]
         if not execs:
@@ -393,6 +439,7 @@ class Run:
         if config is not None:
             self.api.call("POST", f"/authentication/executions/{q(e['id'])}/config",
                           {"alias": config_alias or f"{self.s['flow_alias']}-{e['providerId']}", "config": config})
+        return e["id"]
 
     def _build_flow(self) -> None:
         s, top = self.s, self.s["flow_alias"]
@@ -405,9 +452,6 @@ class Run:
         self._add_flow(cond, second, "REQUIRED")
         for factor in s["second_factors"]:
             self._add_exec(second, factor, "ALTERNATIVE")
-        built = flow_actual(self.api, top)
-        if built != flow_wanted(s):
-            raise KeycloakError(f"flow {top!r} differs after building it: {built}")
 
     def client_policies(self) -> None:
         s = self.s
@@ -519,25 +563,24 @@ class Run:
             raise KeycloakError(f"flow {alias!r} is a built-in flow; choose another otp_check_flow_alias")
         wanted = otp_check_flow(s)
         if alias not in flows:
+            self._check_providers(alias, wanted)
             if self.change(f"create direct grant flow {alias}"):
                 self.api.call("POST", "/authentication/flows", {
                     "alias": alias, "providerId": "basic-flow", "topLevel": True, "builtIn": False,
                     "description": "fastrdp: code check of the broker (username + OTP, no password; "
                                    "users without OTP are denied), direct grants of one client only. "
                                    "Managed by Ansible (keycloak_passkeys); do not edit."})
-                self._build_otp_check_flow()
+                self._rebuild(alias, wanted, self._build_otp_check_flow)
         else:
             actual = flow_actual(self.api, alias)
             if actual != wanted:
                 # a hand-made change (or the older two-step flow): never accept it silently
+                self._check_providers(alias, wanted)
                 self.warnings.append(f"direct grant flow {alias} of the code check differs from the "
                                      f"wanted structure ({flow_diff(actual, wanted)}); "
                                      + ("would be rebuilt" if s["check"] else "rebuilt"))
                 if self.change(f"rebuild direct grant flow {alias}"):
-                    for e in self.api.call("GET", f"/authentication/flows/{q(alias)}/executions"):
-                        if e["level"] == 0:   # removing a sub-flow execution removes its sub-flow
-                            self.api.call("DELETE", f"/authentication/executions/{q(e['id'])}")
-                    self._build_otp_check_flow()
+                    self._rebuild(alias, wanted, self._build_otp_check_flow)
         if not s["check"]:
             built = flow_actual(self.api, alias)
             if built != wanted:

@@ -132,6 +132,15 @@ fastrdp_web_kdcproxy_kpasswd: true
 # Clients behind one NAT address share the limit.
 fastrdp_web_kdcproxy_rate_per_minute: 60
 fastrdp_web_kdcproxy_burst: 20
+# nginx limit_req for the webgate (/web/), per client address: requests per minute and
+# burst; more gets HTTP 429. Generous, because everybody behind one NAT address shares
+# the limit and a page of the webgate is up to 6 requests. The OIDC callback
+# (/web/callback, one per sign-in; each makes the webgate ask the IdP) has its own limit:
+# at most rate + burst sign-ins from one address in a minute.
+fastrdp_web_rate_per_minute: 600
+fastrdp_web_burst: 200
+fastrdp_web_callback_rate_per_minute: 60
+fastrdp_web_callback_burst: 60
 # Derived, normally not set: the servers kdcproxy.conf names (host:port). The listed KDCs
 # (port 88 added) or the SRV records tasks/kdcproxy.yml looked up (fastrdp_kdcproxy_srv);
 # kpasswd: the _kpasswd._tcp SRV records, else port 464 of the KDC hosts.

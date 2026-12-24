@@ -25,9 +25,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from fastrdp_webgate import config, guacjson  # noqa: E402
-from fastrdp_webgate.app import (SAFE_CODE, SAFE_DESKTOP, SAFE_REQUEST_ID, SAFE_SUB_ID,  # noqa: E402
-                                 SAFE_USER, BrokerError, Webgate, broker_web_token, loggable,
-                                 make_handler)
+from fastrdp_webgate.app import (CLIENT_TIMEOUT, MAX_HANDLERS, SAFE_CODE, SAFE_DESKTOP,  # noqa: E402
+                                 SAFE_REQUEST_ID, SAFE_SUB_ID, SAFE_USER, BoundedServer, BrokerError,
+                                 Webgate, broker_web_token, loggable, make_handler, serve)
 from fastrdp_webgate.cookies import Signer  # noqa: E402
 from fastrdp_webgate.oidc import OidcError, Provider, pkce_pair  # noqa: E402
 from test_webgate import KEY_HEX, FakeIdP, NoRedirect, jwt  # noqa: E402
@@ -121,6 +121,24 @@ class ConfigGapTests(unittest.TestCase):
             parse(webgate={"public_url": "http://rdp.example.com"})
         parse(webgate={"public_url": "http://localhost:8090"})
         parse(webgate={"public_url": "http://127.0.0.1:8090"})
+        parse(webgate={"public_url": "http://[::1]:8090", "rdp_host": "rdp.example.com"})
+        # "this host" by the parsed host name, not by a substring
+        for url in ("http://rdp.localhost.example.com", "http://localhost.example.com",
+                    "http://rdp.example.com/?127.0.0.1", "http://127.0.0.1.example.com", "ftp://localhost",
+                    "https://", "rdp.example.com"):
+            with self.subTest(url=url), self.assertRaisesRegex(config.ConfigError, "public_url"):
+                parse(webgate={"public_url": url})
+
+    def test_issuer_https(self):
+        """The ID token's signature is not checked: the issuer is https, or this host."""
+        for url in ("http://idp.example.com/realms/x", "http://localhost.example.com/realms/x",
+                    "http://idp.example.com/localhost", "idp.example.com"):
+            with self.subTest(url=url), self.assertRaisesRegex(config.ConfigError, "oidc.issuer must be https"):
+                parse(oidc={"issuer": url})
+        for url in ("https://idp.example.com/realms/x", "http://localhost:8080/realms/x",
+                    "http://127.0.0.1:8080/realms/x"):
+            with self.subTest(url=url):
+                parse(oidc={"issuer": url})
 
     def test_rdp_host_and_port(self):
         # the name RDP clients connect to, for the chooser's .rdp downloads
@@ -219,6 +237,9 @@ class OidcGapTests(unittest.TestCase):
         p = self.provider()
         good = {"issuer": "https://idp", "authorization_endpoint": "https://idp/a", "token_endpoint": "https://idp/t"}
         for meta in ({**good, "issuer": "https://evil"}, {**good, "token_endpoint": "http://idp/t"},
+                     {**good, "token_endpoint": "http://localhost.evil.example/t"},
+                     {**good, "authorization_endpoint": "http://127.0.0.1.evil.example/a"},
+                     {**good, "token_endpoint": 5},
                      {k: v for k, v in good.items() if k != "authorization_endpoint"}):
             with self.subTest(meta=meta), mock.patch.object(p, "_open", return_value=meta), \
                     self.assertRaises(OidcError):
@@ -383,6 +404,49 @@ class HttpGapTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(self.session_cookies(), [])
 
+    def test_non_ascii_values_are_refused_not_a_crash(self):
+        """secrets.compare_digest() raises TypeError for a non-ASCII str: compared as bytes."""
+        _, h, _ = self.fetch("/web/")
+        self.assertEqual(self.fetch("/web/callback?code=x&state=%C3%A9")[0], 400)
+        self.assertEqual(self.fetch("/web/callback?code=x&state=a.%C3%A9")[0], 400)
+        self.login()
+        for path in ("/web/logout", "/web/connect", "/web/rdp-desktop"):
+            with self.subTest(path=path):
+                self.assertEqual(self.post(path, csrf="é", desktop="xfce")[0], 403)
+        self.assertEqual(self.fetch("/web/logout", b"csrf=%ff%fe")[0], 403)    # not UTF-8 at all
+        self.assertTrue(self.session_cookies())
+
+    def test_unexpected_exception_is_a_500_page(self):
+        self.login()
+        with mock.patch("fastrdp_webgate.app.broker_web_desktops", side_effect=RuntimeError("bug")), \
+                self.assertLogs("fastrdp.webgate", "ERROR") as logs:
+            status, h, body = self.fetch("/web/")
+            self.assertEqual(status, 500)
+            self.assertIn("Something went wrong", body)
+            self.assertEqual(h["X-Frame-Options"], "DENY")
+            with mock.patch("fastrdp_webgate.app.same", side_effect=RuntimeError("bug")):
+                self.assertEqual(self.post("/web/connect", csrf="x")[0], 500)      # POSTs too
+        self.assertIn("RuntimeError: bug", "".join(logs.output))
+        self.assertEqual(self.fetch("/web/healthz")[0], 200)        # still serving
+
+    def test_failed_exchange_spends_the_pending_cookie(self):
+        """A callback whose code the IdP refuses cannot be sent again and again to make
+        the webgate ask the IdP each time."""
+        _, h, _ = self.fetch("/web/")
+        _, h, _ = self.fetch(h["Location"])
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
+        pending = [c for c in self.jar if c.name == "fastrdp_web_login" and c.value]
+        self.assertTrue(pending)
+        bad = f"/web/callback?code=wrong&state={q['state']}"
+        with mock.patch.object(self.provider, "exchange", wraps=self.provider.exchange) as exchange:
+            status, _, body = self.fetch(bad)
+            self.assertEqual(status, 403)
+            self.assertIn('<a href="/web/">Try again</a>', body)
+            self.assertFalse([c for c in self.jar if c.name == "fastrdp_web_login" and c.value])
+            self.assertEqual(self.fetch(bad)[0], 400)
+            self.assertEqual(exchange.call_count, 1)
+        self.assertEqual(self.session_cookies(), [])
+
     def test_code_replay_refused(self):
         _, h, _ = self.fetch("/web/")
         _, h, _ = self.fetch(h["Location"])
@@ -449,6 +513,83 @@ class HttpGapTests(unittest.TestCase):
         self.assertTrue(h["Location"].startswith(FakeIdP.issuer + "/logout?"))
         self.assertIn("post_logout_redirect_uri", h["Location"])
         self.assertEqual(self.session_cookies(), [])
+
+
+class ServerLimitTests(unittest.TestCase):
+    """Idle or too many connections cannot use up the service (app.BoundedServer,
+    CLIENT_TIMEOUT): any local user reaches the webgate's loopback port."""
+
+    def serve(self, timeout, max_handlers):
+        cfg = config.parse({"webgate": {"public_url": "https://rdp.example.com"},
+                            "oidc": {"issuer": "https://idp", "client_id": "web", "required_acr": ["mfa"]}})
+        app = Webgate(cfg, Provider(cfg.oidc, "s"), Signer("k"), guacjson.parse_key(KEY_HEX))
+        handler = make_handler(app)
+        handler.timeout = timeout
+        srv = type("Srv", (BoundedServer,), {"max_handlers": max_handlers})(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv
+
+    def connect(self, srv):
+        s = socket.create_connection(("127.0.0.1", srv.server_port), timeout=5)
+        self.addCleanup(s.close)
+        return s
+
+    def status(self, srv):
+        s = self.connect(srv)
+        s.sendall(b"GET /web/healthz HTTP/1.0\r\n\r\n")
+        return int(s.makefile("rb").readline().split()[1])
+
+    def test_defaults(self):
+        srv = self.serve(CLIENT_TIMEOUT, MAX_HANDLERS)
+        self.assertEqual(make_handler(None).timeout, CLIENT_TIMEOUT)
+        self.assertTrue(0 < CLIENT_TIMEOUT <= 60 and 8 <= MAX_HANDLERS <= 512)
+        self.assertEqual(self.status(srv), 200)
+        # serve() itself starts a BoundedServer
+        cfg = config.parse({"webgate": {"public_url": "https://rdp.example.com", "listen": "127.0.0.1:0"},
+                            "oidc": {"issuer": "https://idp", "client_id": "web", "required_acr": ["mfa"]}})
+        app = Webgate(cfg, Provider(cfg.oidc, "s"), Signer("k"), guacjson.parse_key(KEY_HEX))
+        with mock.patch.object(BoundedServer, "serve_forever", autospec=True) as forever:
+            serve(app)
+        self.addCleanup(forever.call_args[0][0].server_close)
+        self.assertIsInstance(forever.call_args[0][0], BoundedServer)
+
+    def test_idle_client_is_dropped(self):
+        srv = self.serve(0.3, 4)
+        idle, slow = self.connect(srv), self.connect(srv)
+        slow.sendall(b"POST /web/connect HTTP/1.0\r\nContent-Length: 100\r\n\r\nabc")   # body never ends
+        with self.assertLogs("fastrdp.webgate", "INFO") as logs:
+            for s in (idle, slow):
+                self.assertEqual(s.recv(100), b"")         # closed by the server, no answer
+            bad = self.connect(srv)                        # no request line: answered, logged without it
+            bad.sendall(b"secret-junk\r\n\r\n")
+            self.assertIn(b"Error code: 400", bad.makefile("rb").read())
+            self.assertEqual(self.status(srv), 200)
+        self.assertIn("INFO:fastrdp.webgate:request timed out", logs.output)
+        self.assertIn("INFO:fastrdp.webgate:request not understood", logs.output)
+        self.assertNotIn("secret-junk", "".join(logs.output))
+
+    def test_handler_cap(self):
+        srv = self.serve(30, 2)
+        held = [self.connect(srv), self.connect(srv)]
+        deadline = time.time() + 5
+        while srv.slots._value and time.time() < deadline:     # both handler threads started
+            time.sleep(0.01)
+        with self.assertLogs("fastrdp.webgate", "WARNING") as logs:
+            self.assertEqual(self.status(srv), 503)
+            self.assertEqual(self.status(srv), 503)
+        self.assertEqual(len(logs.output), 1)                  # not one line per refused request
+        for s in held:
+            s.close()
+        deadline = time.time() + 5
+        while srv.slots._value < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.status(srv), 200)                # slots are given back
+        deadline = time.time() + 5
+        while srv.slots._value < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(srv.slots._value, 2)
 
 
 class HttpVariantTests(unittest.TestCase):

@@ -8,7 +8,7 @@
   POST <prefix>/connect    -> broker web token -> encrypted Guacamole connection -> Guacamole
   POST <prefix>/rdp-desktop  desktop for RDP logins (mstsc, Windows App; broker web_set_desktop)
   GET  <prefix>/rdp/<desktop>.rdp  .rdp file for mstsc that names the desktop (alternate shell)
-  GET  <prefix>/logout     drop the session, IdP logout if supported
+  POST <prefix>/logout     drop the session and the approval sign-in, IdP logout if supported
   GET  <prefix>/approve    [mfa] mode web / push_or_web: fresh MFA sign-in at the IdP, then
                            the user's RDP logins waiting for approval (broker mfa_pending);
                            ?login=<id> (the waiting screen's QR code): that login first,
@@ -32,6 +32,7 @@ import logging
 import re
 import secrets
 import socket
+import threading
 import time
 import urllib.parse
 from http import cookies
@@ -47,7 +48,14 @@ from .oidc import MfaError, OidcError, Provider, pkce_pair
 log = logging.getLogger("fastrdp.webgate")
 
 SESSION_COOKIE = "fastrdp_web"
+# A sign-in on its way through the IdP, one cookie per flow: a chooser sign-in and an
+# approval sign-in in two tabs do not replace each other's state.
 PENDING_COOKIE = "fastrdp_web_login"
+PENDING_APPROVE_COOKIE = "fastrdp_web_login_approve"
+# "state" of an approval sign-in starts with this ("." is not in a token): the callback
+# reads that flow's cookie, and its error pages link back to the approval page even
+# when the cookie is gone. What the sign-in is for comes from the signed cookie only.
+APPROVE_STATE = "a."
 # Sign-in for the approval page only (user + the IdP's auth_time); no desktop access.
 APPROVE_COOKIE = "fastrdp_web_approve"
 APPROVE_TTL = 300
@@ -77,6 +85,11 @@ CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"
 NOTIFY_CSP = ("default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; "
               "manifest-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; "
               "base-uri 'none'; frame-ancestors 'none'")
+# A client that sends nothing for this long is dropped (nginx sends a request at once),
+# and at most this many requests are handled at a time: idle connections cannot use up
+# the service's threads and file descriptors.
+CLIENT_TIMEOUT = 30
+MAX_HANDLERS = 64
 
 
 class BrokerError(Exception):
@@ -137,6 +150,12 @@ def broker_mfa_decide(path: str, user: str, request_id: str, approve: bool, auth
     extra = {"bound": True} if bound else {}
     return broker_request(path, "mfa_decide", user, timeout, id=request_id, approve=approve,
                           auth_time=auth_time, **extra)
+
+
+def same(a: str, b: str) -> bool:
+    """Constant-time comparison of a request value with a secret one. As bytes:
+    secrets.compare_digest() raises TypeError for a str with non-ASCII characters."""
+    return secrets.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass"))
 
 
 def approve_path(login: str | None) -> str:
@@ -248,8 +267,12 @@ def make_handler(app: Webgate):
     class Handler(BaseHTTPRequestHandler):
         server_version = "fastrdp-webgate"
         sys_version = ""
+        timeout = CLIENT_TIMEOUT
 
         def log_message(self, fmt, *args):  # no query strings in logs (they can carry codes)
+            if getattr(self, "command", None) is None or not hasattr(self, "path"):
+                # no request line read (CLIENT_TIMEOUT) or not a usable one: nothing of it is logged
+                return log.info("request %s", "timed out" if "timed out" in fmt else "not understood")
             log.info("%s %s", loggable(self.command), loggable(self.path.split("?", 1)[0]))
 
         # -------------------------------------------------------- plumbing
@@ -290,9 +313,30 @@ def make_handler(app: Webgate):
                 return "", {}
             return path[len(app.prefix):], dict(urllib.parse.parse_qsl(parsed.query))
 
-        def error_page(self, status: int, message: str):
+        def error_page(self, status: int, message: str, back: str = "/",
+                       headers: list[tuple[str, str]] = ()):
+            """back: where "Try again" leads (the chooser, or approve_path() for an
+            approval sign-in)."""
             self.send(status, page("Remote desktop", f"<p>{html.escape(message)}</p>"
-                                   f'<p><a href="{app.prefix}/">Try again</a></p>'))
+                                   f'<p><a href="{html.escape(app.prefix + back)}">Try again</a></p>'),
+                      headers)
+
+        def guarded(self, handle):
+            """Run a request; an exception nobody expected is logged and answered with a
+            500 page instead of a closed connection."""
+            try:
+                handle()
+            except (ConnectionError, TimeoutError) as exc:   # the client went away or sent too slowly
+                log.info("%s %s: %s", loggable(self.command), loggable(self.path.split("?", 1)[0]),
+                         exc or type(exc).__name__)
+                self.close_connection = True
+            except Exception:
+                log.exception("%s %s failed", loggable(self.command), loggable(self.path.split("?", 1)[0]))
+                self.close_connection = True
+                try:
+                    self.error_page(500, "Something went wrong on this server. Please try again.")
+                except OSError:
+                    pass
 
         def broker_refused(self, what: str, user: str, exc: Exception):
             log.warning("broker refused %s for %s: %s", what, user, exc)
@@ -306,6 +350,9 @@ def make_handler(app: Webgate):
 
         # ----------------------------------------------------------- GET
         def do_GET(self):
+            self.guarded(self.get)
+
+        def get(self):
             path, query = self.route()
             if path == "/":
                 sess, raw = self.session()
@@ -347,6 +394,8 @@ def make_handler(app: Webgate):
             page to return to after a chooser sign-in (BACK_PATHS). fresh: the IdP asks
             again although it has a session (after a sign-in without MFA, mfa_refused)."""
             state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+            if approve:
+                state = APPROVE_STATE + state
             verifier, challenge = pkce_pair()
             data = {"s": state, "n": nonce, "v": verifier}
             if approve:
@@ -358,14 +407,27 @@ def make_handler(app: Webgate):
             pending = app.signer.dumps("pending", data, 600)
             self.redirect(app.provider.authorize_url(app.redirect_uri, state, nonce, challenge,
                                                     fresh=approve or fresh),
-                          [("Set-Cookie", app.cookie(PENDING_COOKIE, pending, 600))])
+                          [("Set-Cookie", app.cookie(PENDING_APPROVE_COOKIE if approve else PENDING_COOKIE,
+                                                     pending, 600))])
 
         def callback(self, query: dict):
-            pending = app.signer.loads("pending", self.cookie_value(PENDING_COOKIE))
+            state = query.get("state", "")
+            approve = state.startswith(APPROVE_STATE)
+            name = PENDING_APPROVE_COOKIE if approve else PENDING_COOKIE
+            pending = app.signer.loads("pending", self.cookie_value(name))
+            if pending and (bool(pending.get("a")) != approve or not same(state, pending["s"])):
+                pending = None
+            # "Try again": the page the sign-in was for (its login id only from the cookie)
+            if approve:
+                back = approve_path(pending.get("l") if pending else None)
+            else:
+                back = pending["r"] if pending and pending.get("r") in BACK_PATHS else "/"
             if "error" in query:
-                return self.error_page(403, f"Login failed: {query.get('error')}")
-            if not pending or not secrets.compare_digest(query.get("state", ""), pending["s"]):
-                return self.error_page(400, "Login state mismatch or expired.")
+                return self.error_page(403, f"Login failed: {query.get('error')}", back)
+            if not pending:
+                return self.error_page(400, "Login state mismatch or expired.", back)
+            # used up, also by a refused sign-in: a callback sent again starts no new exchange
+            spent = [("Set-Cookie", app.cookie(name, "", 0))]
             if pending.get("a") and self.approval_without_mfa():
                 return
             try:
@@ -374,32 +436,27 @@ def make_handler(app: Webgate):
                 app.provider.check_mfa(claims)
                 auth_time = app.provider.check_fresh(claims, pending["t"]) if pending.get("a") else None
             except MfaError as exc:
-                return self.mfa_refused(exc, pending)
+                return self.mfa_refused(exc, pending, spent)
             except OidcError as exc:
                 log.warning("OIDC login refused: %s", exc)
-                return self.error_page(403, "Login was not accepted.")
+                return self.error_page(403, "Login was not accepted.", back, spent)
             user = app.username_from_claims(claims)
             if user is None:
                 log.warning("unusable username claim %r", claims.get(app.cfg.oidc.username_claim))
-                return self.error_page(403, "Your account name cannot be used here.")
+                return self.error_page(403, "Your account name cannot be used here.", back, spent)
             if auth_time is not None:
                 # "i": when this webgate issued it (its own clock, like the broker's age_s)
                 appr = app.signer.dumps("approve", {"user": user, "auth_time": auth_time,
                                                     "i": int(time.time())}, APPROVE_TTL)
                 log.info("web sign-in %s for login approval", user)
                 return self.redirect(app.prefix + approve_path(pending.get("l")), [
-                    ("Set-Cookie", app.cookie(APPROVE_COOKIE, appr, APPROVE_TTL)),
-                    ("Set-Cookie", app.cookie(PENDING_COOKIE, "", 0)),
-                ])
+                    ("Set-Cookie", app.cookie(APPROVE_COOKIE, appr, APPROVE_TTL)), *spent])
             sess = app.signer.dumps("session", {"user": user}, app.cfg.webgate.session_lifetime)
             log.info("web login %s", user)
-            back = pending.get("r") if pending.get("r") in BACK_PATHS else "/"
             self.redirect(app.prefix + back, [
-                ("Set-Cookie", app.cookie(SESSION_COOKIE, sess, app.cfg.webgate.session_lifetime)),
-                ("Set-Cookie", app.cookie(PENDING_COOKIE, "", 0)),
-            ])
+                ("Set-Cookie", app.cookie(SESSION_COOKIE, sess, app.cfg.webgate.session_lifetime)), *spent])
 
-        def mfa_refused(self, exc: MfaError, pending: dict):
+        def mfa_refused(self, exc: MfaError, pending: dict, headers: list[tuple[str, str]] = ()):
             """A valid sign-in without proof of MFA: the user is told to sign in with the
             second factor (or to register one), the log says what Keycloak lacks. The page
             names only the IdP's host and its account console (Keycloak: <issuer>/account)."""
@@ -431,7 +488,7 @@ def make_handler(app: Webgate):
                     f'account yet: add one in your account settings (<a href="{account}">{account}</a>) '
                     "or contact your administrator.</p>"
                     f'<p><a href="{app.prefix}{html.escape(again)}">Sign in again</a></p>')
-            self.send(403, page("Second factor required", body))
+            self.send(403, page("Second factor required", body), headers)
 
         def chooser(self, user: str, csrf: str):
             # Only desktops the broker allows this user; the browser path also only those
@@ -550,11 +607,21 @@ def make_handler(app: Webgate):
             return True
 
         def approval_message(self, status: int, message: str, cookies: list[tuple[str, str]] = (),
-                             login: str | None = None):
+                             login: str | None = None, csrf: str | None = None):
+            """csrf: of the approval sign-in, if it stays valid (a Sign out button)."""
             back = html.escape(app.prefix + approve_path(login))
             self.send(status, page("Approve RDP login", f"<p>{html.escape(message)}</p>"
-                                   f'<p><a href="{back}">Back to the approval page</a></p>'),
+                                   f'<p><a href="{back}">Back to the approval page</a></p>'
+                                   + (self.sign_out(csrf) if csrf else "")),
                       cookies)
+
+        @staticmethod
+        def sign_out(csrf: str) -> str:
+            """Sign out button of the approval pages (POST <prefix>/logout): ends the
+            approval sign-in at once, e.g. on a computer shared with others."""
+            return (f'<form method="post" action="{app.prefix}/logout">'
+                    f'<input type="hidden" name="csrf" value="{csrf}">'
+                    f'<button type="submit">Sign out</button></form>')
 
         def login_item(self, p: dict, csrf: str, approve: bool, bound: bool = False) -> str:
             """One pending login: address, start, method, code, and its buttons (Approve only
@@ -610,7 +677,7 @@ def make_handler(app: Webgate):
             if not pending:
                 body = (f"{signed_in}<p>No RDP login is waiting for your approval.</p>"
                         f'<p>Start the login in your RDP client, then <a href="{app.prefix}/approve">reload '
-                        "this page</a>.</p>")
+                        f"this page</a>.</p>{self.sign_out(csrf)}")
                 return self.send(200, page("Approve RDP login", body))
             rows = [f'<li style="margin:1rem 0">'
                     f'{self.login_item(p, csrf, not p.get("single_pending_conflict"))}</li>' for p in pending]
@@ -624,7 +691,7 @@ def make_handler(app: Webgate):
                     "shown (and the code, if your RDP client shows one). If you did not start it, "
                     "or somebody asked you to approve it, click <b>Deny</b>.</p>"
                     f"{warning}<ul style=\"padding-left:1.2rem\">{''.join(rows)}</ul>"
-                    f'<p><a href="{app.prefix}/approve">Reload</a></p>')
+                    f'<p><a href="{app.prefix}/approve">Reload</a></p>{self.sign_out(csrf)}')
             self.send(200, page("Approve RDP login", body))
 
         @staticmethod
@@ -659,7 +726,8 @@ def make_handler(app: Webgate):
                                for o in others)
                 body += ("<p><b>Another login with your password is waiting. Deny it if it is not "
                          f'yours.</b></p><ul style="padding-left:1.2rem">{rows}</ul>')
-            body += f'<p><a href="{html.escape(app.prefix + approve_path(p["id"]))}">Reload</a></p>'
+            body += (f'<p><a href="{html.escape(app.prefix + approve_path(p["id"]))}">Reload</a></p>'
+                     f"{self.sign_out(csrf)}")
             self.send(200, page("Approve RDP login", body))
 
         def others_warning(self, p: dict, others: list[dict]) -> str:
@@ -686,11 +754,12 @@ def make_handler(app: Webgate):
             appr, raw = self.approval_session()
             if not appr:
                 return self.redirect(app.prefix + "/approve")
-            if not secrets.compare_digest(form.get("csrf", ""), app.signer.csrf(raw)):
-                return self.error_page(403, "Form expired, please try again.")
+            csrf = app.signer.csrf(raw)
+            if not same(form.get("csrf", ""), csrf):
+                return self.error_page(403, "Form expired, please try again.", "/approve")
             rid, decision = form.get("id", ""), form.get("decision")
             if not SAFE_REQUEST_ID.fullmatch(rid) or decision not in ("approve", "deny"):
-                return self.error_page(400, "Bad request.")
+                return self.error_page(400, "Bad request.", "/approve")
             user, approve = appr["user"], decision == "approve"
             # the user came with this login's id (?login=, login_page()): the broker approves
             # it although other logins of the user wait
@@ -708,14 +777,14 @@ def make_handler(app: Webgate):
                 if exc.reason == "approval_conflict":
                     return self.approval_message(
                         409, "More than one RDP login is waiting for your approval, so none of them can "
-                             "be approved. Deny them and start one new login.")
+                             "be approved. Deny them and start one new login.", csrf=csrf)
                 if exc.reason == "approval_finished":
                     outcome = {"approved": "was already approved", "denied": "was already denied",
                                "expired": "has timed out", "abandoned": "was cancelled by the RDP client"}
                     return self.approval_message(
-                        409, f"This login {outcome.get(exc.outcome or '', 'is no longer waiting')}.")
+                        409, f"This login {outcome.get(exc.outcome or '', 'is no longer waiting')}.", csrf=csrf)
                 if exc.reason == "approval_unknown":
-                    return self.approval_message(404, NOT_WAITING)
+                    return self.approval_message(404, NOT_WAITING, csrf=csrf)
                 return self.broker_refused("login approval", user, exc)
             except OSError as exc:
                 return self.broker_refused("login approval", user, exc)
@@ -726,8 +795,23 @@ def make_handler(app: Webgate):
                 log.warning("web approval: %s approved an RDP login via the login-bound link while %d other "
                             "login(s) of the account waited (somebody else with the password?)", user, others)
             if approve:
-                return self.approval_message(200, "Login approved. Your RDP client continues now.")
-            self.approval_message(200, "Login denied. If you did not start it, change your password.")
+                return self.approval_message(200, "Login approved. Your RDP client continues now.", csrf=csrf)
+            self.approval_message(200, "Login denied. If you did not start it, change your password.", csrf=csrf)
+
+        def logout(self, form: dict):
+            """Sign out from the chooser or an approval page: the form's token must belong
+            to the session or to the approval sign-in; both end (and a sign-in on its way
+            through the IdP), then the IdP's logout if it has one."""
+            held = [raw for name, purpose in ((SESSION_COOKIE, "session"), (APPROVE_COOKIE, "approve"))
+                    if app.signer.loads(purpose, raw := self.cookie_value(name))]
+            if not held:
+                return self.redirect(app.prefix + "/")
+            if not any(same(form.get("csrf", ""), app.signer.csrf(raw)) for raw in held):
+                return self.error_page(403, "Form expired, please try again.")
+            target = app.provider.logout_url(app.cfg.webgate.public_url.rstrip("/") + app.prefix + "/")
+            self.redirect(target or app.prefix + "/",
+                          [("Set-Cookie", app.cookie(name, "", 0)) for name in
+                           (SESSION_COOKIE, APPROVE_COOKIE, PENDING_COOKIE, PENDING_APPROVE_COOKIE)])
 
         # --------------------------------------------------- notifications
         def notify_get(self, path: str, query: dict):
@@ -906,6 +990,9 @@ def make_handler(app: Webgate):
 
         # ---------------------------------------------------------- POST
         def do_POST(self):
+            self.guarded(self.post)
+
+        def post(self):
             path, _ = self.route()
             notify_paths = ("/notify", "/notify/webpush") if app.notifier else ()
             if path not in ("/connect", "/logout", "/approve", "/rdp-desktop", *notify_paths):
@@ -919,10 +1006,12 @@ def make_handler(app: Webgate):
             form = dict(urllib.parse.parse_qsl(self.rfile.read(length).decode(errors="replace")))
             if path == "/approve":
                 return self.decide(form)
+            if path == "/logout":
+                return self.logout(form)
             sess, raw = self.session()
             if not sess:
                 return self.redirect(app.prefix + "/")
-            if not secrets.compare_digest(form.get("csrf", ""), app.signer.csrf(raw)):
+            if not same(form.get("csrf", ""), app.signer.csrf(raw)):
                 return self.error_page(403, "Form expired, please try again.")
             if path == "/rdp-desktop":
                 return self.set_rdp_desktop(sess["user"], form)
@@ -930,10 +1019,6 @@ def make_handler(app: Webgate):
                 return self.notify_post(sess["user"], form)
             if path == "/notify/webpush":
                 return self.webpush_post(sess["user"], form)
-            if path == "/logout":
-                target = app.provider.logout_url(app.cfg.webgate.public_url.rstrip("/") + app.prefix + "/")
-                return self.redirect(target or app.prefix + "/",
-                                     [("Set-Cookie", app.cookie(SESSION_COOKIE, "", 0))])
             desktop = form.get("desktop") or None
             if desktop and (not SAFE_DESKTOP.fullmatch(desktop) or not app.offers(desktop)):
                 return self.error_page(400, "Unknown desktop.")
@@ -970,9 +1055,46 @@ def page(title: str, body: str, head: str = "") -> str:
     )
 
 
+class BoundedServer(ThreadingHTTPServer):
+    """At most `max_handlers` requests at a time (one thread each); a connection beyond
+    that gets a 503 at once instead of one more thread."""
+    daemon_threads = True
+    max_handlers = MAX_HANDLERS
+    BUSY = b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slots = threading.BoundedSemaphore(self.max_handlers)
+        self.busy_logged = 0.0
+
+    def process_request(self, request, client_address):
+        if self.slots.acquire(blocking=False):
+            try:
+                return super().process_request(request, client_address)
+            except BaseException:      # no thread started
+                self.slots.release()
+                raise
+        now = time.monotonic()
+        if now - self.busy_logged >= 60:
+            self.busy_logged = now
+            log.warning("%d requests in progress: refusing more (503) until one ends", self.max_handlers)
+        try:
+            request.settimeout(1)
+            request.sendall(self.BUSY)
+        except OSError:
+            pass
+        self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 def serve(app: Webgate) -> None:
     host, port = app.cfg.webgate.listen.rsplit(":", 1)
-    httpd = ThreadingHTTPServer((host.strip("[]"), int(port)), make_handler(app))
+    httpd = BoundedServer((host.strip("[]"), int(port)), make_handler(app))
     if app.notifier:
         app.notifier.start()
     log.info("listening on %s", app.cfg.webgate.listen)

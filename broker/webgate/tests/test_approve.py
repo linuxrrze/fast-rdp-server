@@ -21,6 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from fastrdp_webgate import config, guacjson  # noqa: E402
@@ -248,6 +249,99 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(self.post(id="req-1_A", decision="approve")[0], 403)
         self.assertNotIn("mfa_decide", self.broker.ops())
 
+    def test_non_ascii_csrf_is_a_refusal_not_a_crash(self):
+        self.sign_in()
+        status, _, body = self.post(csrf="é", id="req-1_A", decision="approve")
+        self.assertEqual(status, 403)
+        self.assertIn('href="/web/approve"', body)             # "Try again" stays on the approval page
+        self.assertNotIn("mfa_decide", self.broker.ops())
+
+    def test_sign_out_on_the_approval_pages(self):
+        """Every approval page has Sign out; it ends the approval sign-in (and a chooser
+        session) at once."""
+        _, _, body = self.sign_in()
+        _, _, body = self.fetch("/web/approve")
+        self.assertIn('action="/web/logout"', body)
+        csrf = self.csrf()
+        self.assertIn('action="/web/logout"', self.post(csrf=csrf, id="req-1_A", decision="deny")[2])
+        self.broker.replies["mfa_pending"]["pending"] = []
+        self.assertIn('action="/web/logout"', self.fetch("/web/approve")[2])
+        self.assertEqual(self.fetch("/web/logout", urllib.parse.urlencode({"csrf": "nope"}).encode())[0], 403)
+        self.assertTrue(self.cookie("fastrdp_web_approve"))
+        status, h, _ = self.fetch("/web/logout", urllib.parse.urlencode({"csrf": csrf}).encode())
+        self.assertEqual(status, 303)
+        cleared = [c.split("=")[0] for c in h.get_all("Set-Cookie") if "Max-Age=0" in c]
+        self.assertEqual(sorted(cleared), ["fastrdp_web", "fastrdp_web_approve", "fastrdp_web_login",
+                                           "fastrdp_web_login_approve"])
+        self.assertFalse(self.cookie("fastrdp_web_approve"))
+        status, h, _ = self.fetch("/web/approve")              # signed out: a new sign-in
+        self.assertEqual(status, 303)
+        self.assertIn("prompt=login", h["Location"])
+
+    def test_sign_out_on_the_login_bound_page(self):
+        self.broker.replies["mfa_pending"]["pending"] = [{**PENDING[0], "id": MINE}]
+        self.sign_in(f"/web/approve?login={MINE}")
+        self.assertIn('action="/web/logout"', self.fetch(f"/web/approve?login={MINE}")[2])
+
+    def test_chooser_sign_out_ends_the_approval_sign_in_too(self):
+        self.sign_in()
+        self.sign_in("/web/")                                   # a chooser session next to it
+        session = self.cookie("fastrdp_web")[0].value
+        status, _, _ = self.fetch("/web/logout", urllib.parse.urlencode(
+            {"csrf": self.app.signer.csrf(session)}).encode())
+        self.assertEqual(status, 303)
+        self.assertFalse(self.cookie("fastrdp_web") or self.cookie("fastrdp_web_approve"))
+
+    def test_two_sign_ins_at_once_do_not_disturb_each_other(self):
+        """A chooser sign-in waiting at the IdP in one tab, an approval sign-in in
+        another: each has its own pending cookie and both complete."""
+        _, h, _ = self.fetch("/web/")
+        _, h, _ = self.fetch(h["Location"])
+        chooser_callback = h["Location"]                        # not opened yet
+        status, h, _ = self.sign_in()
+        self.assertEqual((status, h["Location"]), (303, "/web/approve"))
+        self.assertTrue(self.cookie("fastrdp_web_login"))       # the chooser's, untouched
+        status, h, _ = self.fetch(chooser_callback)
+        self.assertEqual((status, h["Location"]), (303, "/web/"))
+        self.assertTrue(self.cookie("fastrdp_web") and self.cookie("fastrdp_web_approve"))
+
+    def test_flow_comes_from_the_signed_cookie_not_from_state(self):
+        """state only picks the cookie: a chooser sign-in sent back with an approval
+        state (or the reverse) is a mismatch, never an approval sign-in."""
+        _, h, _ = self.fetch("/web/")
+        _, h, _ = self.fetch(h["Location"])
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
+        status, _, body = self.fetch(f"/web/callback?code={q['code']}&state=a.{q['state']}")
+        self.assertEqual(status, 400)
+        self.assertFalse(self.cookie("fastrdp_web_approve"))
+        # a chooser cookie under the approval cookie's name: its "a" is missing
+        chooser = self.cookie("fastrdp_web_login")[0].value
+        s = "a." + self.app.signer.loads("pending", chooser)["s"]
+        status, _, _ = self.fetch(f"/web/callback?code={q['code']}&state={s}",
+                                  headers={"Cookie": f"fastrdp_web_login_approve={chooser}"})
+        self.assertEqual(status, 400)
+        self.assertFalse(self.cookie("fastrdp_web_approve"))
+
+    def test_error_pages_link_back_to_the_approval_page(self):
+        status, _, body = self.fetch("/web/callback?code=x&state=a.gone")      # cookie expired
+        self.assertEqual(status, 400)
+        self.assertIn('<a href="/web/approve">Try again</a>', body)
+        status, _, body = self.fetch("/web/callback?error=access_denied&state=a.gone")
+        self.assertIn('<a href="/web/approve">Try again</a>', body)
+        status, _, body = self.fetch("/web/callback?code=x&state=gone")        # a chooser sign-in
+        self.assertIn('<a href="/web/">Try again</a>', body)
+        # refused by the IdP's token endpoint: back to the same login-bound page, cookie spent
+        _, h, _ = self.fetch(f"/web/approve?login={MINE}")
+        _, h, _ = self.fetch(h["Location"])
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
+        with mock.patch.object(self.provider, "exchange", side_effect=OidcError("invalid_grant")) as exchange:
+            status, _, body = self.fetch(f"/web/callback?code=bad&state={q['state']}")
+            self.assertEqual(status, 403)
+            self.assertIn(f'<a href="/web/approve?login={MINE}">Try again</a>', body)
+            self.assertFalse(self.cookie("fastrdp_web_login_approve"))
+            self.assertEqual(self.fetch(f"/web/callback?code=bad&state={q['state']}")[0], 400)
+            self.assertEqual(exchange.call_count, 1)            # the repeat reached no IdP
+
     def test_post_without_sign_in(self):
         status, h, _ = self.post(csrf="x", id="req-1_A", decision="approve")
         self.assertEqual((status, h["Location"]), (303, "/web/approve"))
@@ -296,7 +390,7 @@ class ApproveTests(unittest.TestCase):
         status, _, body = self.fetch("/web/approve")
         self.assertEqual(status, 200)
         self.assertIn("No RDP login is waiting for your approval", body)
-        self.assertNotIn("<form", body)
+        self.assertNotIn('name="decision"', body)     # nothing to decide; Sign out only
 
     def test_several_pending_cannot_be_approved(self):
         self.broker.replies["mfa_pending"]["pending"] = [
@@ -380,7 +474,7 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(status, 303)
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
         self.assertEqual((q["prompt"], q["max_age"]), ("login", "0"))
-        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login")[0].value)
+        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login_approve")[0].value)
         self.assertEqual(pending["a"], 1)
         self.assertNotIn("l", pending)          # the plain list: back to the plain list, not "bound"
         self.broker.replies["mfa_pending"]["pending"][0]["needs_fresh_sign_in"] = False
@@ -407,7 +501,7 @@ class ApproveTests(unittest.TestCase):
                 self.assertEqual(status, 303)
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
                 self.assertEqual((q["prompt"], q["max_age"]), ("login", "0"))
-                pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login")[0].value)
+                pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login_approve")[0].value)
                 self.assertEqual((pending["a"], pending["l"]), (1, MINE))
                 self.assertTrue(any("signing in again" in line for line in logs.output), logs.output)
                 self.sign_in(f"/web/approve?login={MINE}")
@@ -426,7 +520,7 @@ class ApproveTests(unittest.TestCase):
         self.assertIn('value="deny"', mine)
         status, h, _ = self.fetch(f"/web/approve?login={MINE}&signin=1")   # the link: a fresh sign-in
         self.assertEqual(status, 303)
-        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login")[0].value)
+        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login_approve")[0].value)
         self.assertEqual(pending["l"], MINE)
 
     def test_bound_unmarked_unchanged(self):
@@ -458,7 +552,7 @@ class ApproveTests(unittest.TestCase):
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h["Location"]).query))
         self.assertEqual((q["prompt"], q["max_age"]), ("login", "0"))   # still a fresh MFA sign-in
         self.assertNotIn(MINE, h["Location"])                            # the IdP never sees it
-        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login")[0].value)
+        pending = self.app.signer.loads("pending", self.cookie("fastrdp_web_login_approve")[0].value)
         self.assertEqual((pending["a"], pending["l"]), (1, MINE))       # signed, like the return target
         _, h, _ = self.fetch(h["Location"])                 # IdP "authorize"
         status, h, _ = self.fetch(h["Location"])            # back to /web/callback
@@ -557,7 +651,7 @@ class ApproveTests(unittest.TestCase):
         body = self.fetch(f"/web/approve?login={MINE}")[2]
         self.assertIn("This login is no longer waiting for approval.", body)
         self.assertIn("No RDP login is waiting for your approval", body)
-        self.assertNotIn("<form", body)
+        self.assertNotIn('name="decision"', body)     # nothing to decide; Sign out only
 
     def test_malformed_login_id(self):
         for bad in ("../x", "short", "a" * 65, "QRcodeOnMyScreen_0123A%3Cb%3E", "%00" * 20):
@@ -568,7 +662,7 @@ class ApproveTests(unittest.TestCase):
                 self.assertNotIn("<b>", body.split("<h1>")[1])
                 self.assertNotIn("Location", h)
         self.assertEqual(self.broker.seen, [])
-        self.assertFalse(self.cookie("fastrdp_web_login"))
+        self.assertFalse(self.cookie("fastrdp_web_login_approve"))
 
     def test_bound_values_escaped(self):
         self.two_pending(client_address="<script>x</script>", method="<b>", code="<i>")

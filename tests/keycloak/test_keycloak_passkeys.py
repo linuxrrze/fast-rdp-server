@@ -22,6 +22,12 @@ spec = importlib.util.spec_from_file_location("fastrdp_keycloak_passkeys", SCRIP
 kp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kp)
 
+# GET /authentication/authenticator-providers of the fakes: what a Keycloak has
+PROVIDERS = ("auth-username-form", "auth-password-form", "conditional-credential", "auth-otp-form",
+             "webauthn-authenticator", "deny-access-authenticator", "direct-grant-validate-username",
+             "conditional-user-configured", "direct-grant-validate-otp", "conditional-sub-flow-executed",
+             "auth-cookie")
+
 BASE = {"admin_url": "https://kc.example.com", "realm": "lab", "admin_user": "admin", "admin_password": "pw"}
 
 
@@ -54,6 +60,8 @@ class FakeApi:
             return None
         if path == "/authentication/flows":
             return copy.deepcopy(self.flows)
+        if path == "/authentication/authenticator-providers":
+            return [{"id": i} for i in PROVIDERS]
         if path.startswith("/authentication/flows/") and path.endswith("/executions"):
             return copy.deepcopy(self.executions)
         if path.startswith("/authentication/config/"):
@@ -264,6 +272,152 @@ class Flow(unittest.TestCase):
         self.assertEqual([r[2] for r in rows if r[0] == 2], ["auth-otp-form", "privacyidea-authenticator"])
 
 
+class FlowRebuild(unittest.TestCase):
+    """Building and rebuilding a flow fails closed (Run._rebuild): whichever admin API
+    call fails, the flow is the old one, the wanted one, or one that denies everybody;
+    never one that lets a sign-in pass with steps missing (username + password giving
+    acr=mfa). On OtpCheckApi, which keeps flows like Keycloak does."""
+
+    DENY = (0, "exec", "deny-access-authenticator", "REQUIRED", None)
+
+    def mfa(self, api, **over):
+        s = kp.settings({**BASE, **over})
+        r = kp.Run(api, s)
+        r.flow()
+        return r
+
+    def otp(self, api, **over):
+        r = kp.Run(api, kp.settings({**OTP, **over}))
+        r.otp_check()
+        return r
+
+    def test_build_and_rebuild_leave_no_guard(self):
+        api = OtpCheckApi()
+        s = kp.settings(dict(BASE))
+        self.assertEqual(self.mfa(api).changes, ["create flow fastrdp-mfa"])
+        self.assertEqual(kp.flow_actual(api, "fastrdp-mfa"), kp.flow_wanted(s))
+        self.assertEqual(self.mfa(api).changes, [])
+        r = self.mfa(api, second_factors=["auth-otp-form"])
+        self.assertEqual(r.changes, ["rebuild flow fastrdp-mfa"])
+        self.assertEqual(kp.flow_actual(api, "fastrdp-mfa"),
+                         kp.flow_wanted(kp.settings({**BASE, "second_factors": ["auth-otp-form"]})))
+
+    def test_guard_in_place_while_the_steps_change(self):
+        """Nothing is removed or added before the Deny access step is REQUIRED (at the
+        top level a REQUIRED step that always fails denies the sign-in wherever it is)."""
+        api = OtpCheckApi()
+        self.mfa(api)
+        seen = []
+        respond = api.respond
+
+        def watch(method, path, body=None):
+            if method != "GET":
+                seen.append((method, path.rsplit("/", 1)[1], kp.flow_actual(api, "fastrdp-mfa")))
+            return respond(method, path, body)
+        api.respond = watch
+        self.mfa(api, second_factors=["auth-otp-form"])
+        # the guard's own two writes (add, make REQUIRED), then every write with it in place
+        self.assertEqual([m for m, _, _ in seen[:2]], ["POST", "PUT"])
+        self.assertGreater(len(seen), 10)
+        for method, what, rows in seen[2:]:
+            self.assertIn(self.DENY, rows, (method, what))
+
+    def test_unknown_authenticator_changes_nothing(self):
+        api = OtpCheckApi()
+        self.mfa(api)
+        before, api.writes = kp.flow_actual(api, "fastrdp-mfa"), []
+        for check in (False, True):
+            with self.subTest(check=check), self.assertRaisesRegex(
+                    kp.KeycloakError, "no authenticator auth-otp-forms; nothing was changed"):
+                self.mfa(api, second_factors=["auth-otp-forms"], check=check)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(kp.flow_actual(api, "fastrdp-mfa"), before)
+        fresh = OtpCheckApi()   # also before a flow is created
+        with self.assertRaisesRegex(kp.KeycloakError, "nothing was changed"):
+            self.mfa(fresh, second_factors=["auth-otp-forms"])
+        self.assertEqual(fresh.writes, [])
+
+    def closed_or_whole(self, rows, old, wanted):
+        """`rows` lets nobody through with steps missing: the wanted flow, the old one
+        (a not yet REQUIRED guard appended is no step; a new flow is empty then and
+        identifies no user), or one with a REQUIRED Deny access at the top level."""
+        if rows == wanted or self.DENY in rows:
+            return True
+        return rows[:len(old)] == old and all(
+            r[2] == "deny-access-authenticator" and r[3] == "DISABLED" for r in rows[len(old):])
+
+    def every_failure(self, run, alias, change, wanted_of):
+        """Fail each write of `change` in turn (lost before or after Keycloak did it)."""
+        probe = OtpCheckApi()
+        run(probe)
+        old, probe.writes = kp.flow_actual(probe, alias), []
+        run(probe, **change)
+        total = len(probe.writes)
+        wanted = wanted_of(change)
+        self.assertGreater(total, 8)
+        for applied in (False, True):
+            for n in range(1, total + 1):
+                with self.subTest(write=n, applied=applied):
+                    api = OtpCheckApi()
+                    run(api)
+                    api.writes, api.fail_at, api.fail_applied = [], n, applied
+                    with self.assertRaises(kp.KeycloakError) as cm:
+                        run(api, **change)
+                    rows = kp.flow_actual(api, alias)
+                    self.assertTrue(self.closed_or_whole(rows, old, wanted), rows)
+                    if self.DENY in rows:
+                        self.assertIn("denies every sign-in", str(cm.exception))
+                    api.fail_at = 0          # the next run repairs it
+                    run(api, **change)
+                    self.assertEqual(kp.flow_actual(api, alias), wanted)
+
+    def test_mfa_flow_rebuild_fails_closed_at_every_call(self):
+        self.every_failure(self.mfa, "fastrdp-mfa", {"second_factors": ["auth-otp-form"]},
+                           lambda c: kp.flow_wanted(kp.settings({**BASE, **c})))
+
+    def test_mfa_flow_first_build_fails_closed_at_every_call(self):
+        wanted = kp.flow_wanted(kp.settings(dict(BASE)))
+        probe = OtpCheckApi()
+        self.mfa(probe)
+        for n in range(2, len(probe.writes) + 1):     # write 1 creates the flow itself
+            with self.subTest(write=n):
+                api = OtpCheckApi()
+                api.fail_at = n
+                with self.assertRaises(kp.KeycloakError):
+                    self.mfa(api)
+                self.assertTrue(self.closed_or_whole(kp.flow_actual(api, "fastrdp-mfa"), [], wanted))
+                api.fail_at = 0
+                self.mfa(api)
+                self.assertEqual(kp.flow_actual(api, "fastrdp-mfa"), wanted)
+
+    def test_otp_check_flow_rebuild_fails_closed_at_every_call(self):
+        def run(api, **change):
+            if change:      # a hand-made change: the Deny step of users without OTP is off
+                _, e = next((a, e) for a, rows in api.execs.items() for e in rows
+                            if e.get("providerId") == "deny-access-authenticator" and a != "fastrdp-otp-check")
+                e["requirement"] = "DISABLED"
+            return self.otp(api)
+        probe = OtpCheckApi()
+        self.otp(probe)
+        probe.writes = []
+        run(probe, tamper=True)
+        rebuild = len(probe.writes)
+        for n in range(1, rebuild + 1):
+            with self.subTest(write=n):
+                api = OtpCheckApi()
+                self.otp(api)
+                api.writes, api.fail_at = [], n
+                with self.assertRaises(kp.KeycloakError):
+                    run(api, tamper=True)
+                rows = kp.flow_actual(api, "fastrdp-otp-check")
+                tampered = [r if r[2] != "deny-access-authenticator" else (*r[:3], "DISABLED", r[4])
+                            for r in WANTED_OTP_FLOW]
+                self.assertTrue(self.closed_or_whole(rows, tampered, WANTED_OTP_FLOW), rows)
+                api.fail_at = 0
+                self.otp(api)
+                self.assertEqual(kp.flow_actual(api, "fastrdp-otp-check"), WANTED_OTP_FLOW)
+
+
 class AccountConsoleApi:
     """Client account-console and the flows, for Run.account_console."""
 
@@ -362,6 +516,10 @@ class OtpCheckApi:
         self.mappers: list[dict] = []
         self.writes: list[tuple[str, str, object]] = []
         self.n = 0
+        # fail_at: the write (1 = the first) that fails, as a Keycloak that is gone would;
+        # fail_applied: Keycloak did the write, only its answer was lost (a timeout)
+        self.fail_at = 0
+        self.fail_applied = False
 
     def flat(self, alias, level=0):
         out = []
@@ -381,8 +539,17 @@ class OtpCheckApi:
     def call(self, method, path, body=None):
         if method != "GET":
             self.writes.append((method, path, copy.deepcopy(body)))
+            if len(self.writes) == self.fail_at:
+                if self.fail_applied:
+                    self.respond(method, path, body)
+                raise kp.KeycloakError(f"{method} {path}: timed out")
+        return self.respond(method, path, body)
+
+    def respond(self, method, path, body=None):
         if path == "":
             return copy.deepcopy(self.realm)
+        if path == "/authentication/authenticator-providers":
+            return [{"id": i} for i in PROVIDERS]
         if path.startswith("/clients?clientId="):
             return [copy.deepcopy(self.client)] if path.endswith("fastrdp-otp-check") else []
         if path == "/clients/o1/protocol-mappers/models":

@@ -898,6 +898,19 @@ class CommonChecks(unittest.TestCase):
         self.assertEqual(self.run_checks(**web, fastrdp_mfa_mode="web", fastrdp_web_notify_backends=["webpush"],
                                          fastrdp_web_notify_webpush_extra_hosts=["ntfy.example.com"]), 0)
 
+    def test_webgate_rate_limits_and_issuer(self):
+        web = {"fastrdp_realm": "EXAMPLE.COM", "fastrdp_domain": "example.com", "fastrdp_web_enabled": True,
+               "fastrdp_mfa_mode": "web"}
+        self.assertEqual(self.run_checks(**web, fastrdp_web_rate_per_minute=120, fastrdp_web_burst=0,
+                                         fastrdp_web_callback_rate_per_minute=1, fastrdp_web_callback_burst=0,
+                                         fastrdp_web_oidc_issuer="https://kc.example.com/realms/r"), 0)
+        self.assertEqual(self.run_checks(**web, fastrdp_web_oidc_issuer="http://localhost:8080/realms/r"), 0)
+        for bad in ({"fastrdp_web_rate_per_minute": 0}, {"fastrdp_web_callback_rate_per_minute": "many"},
+                    {"fastrdp_web_burst": -1}, {"fastrdp_web_oidc_issuer": "http://kc.example.com/realms/r"},
+                    {"fastrdp_web_oidc_issuer": "http://localhost.example.com/realms/r"}):
+            with self.subTest(bad):
+                self.assertNotEqual(self.run_checks(**web, **bad), 0)
+
     def test_web_approval_passes(self):
         ok = {"fastrdp_realm": "EXAMPLE.COM", "fastrdp_domain": "example.com", "fastrdp_web_enabled": True}
         self.assertEqual(self.run_checks(**ok, fastrdp_mfa_mode="web"), 0)       # no privacyIDEA
@@ -1756,8 +1769,18 @@ class KdcProxy(unittest.TestCase):
     def test_nginx_off_by_default(self):
         text = (OUT / "nginx-web.conf").read_text()
         self.assertNotIn("KdcProxy", text)
-        self.assertNotIn("limit_req", text)
         self.assertNotIn("fastrdp-kdcproxy", text)
+
+    def test_nginx_webgate_rate_limits(self):
+        text = (OUT / "nginx-web.conf").read_text()
+        http_level, tls = text.split("\nserver {")[:2]
+        self.assertIn("limit_req_zone $binary_remote_addr zone=fastrdp-web:10m rate=600r/m;", http_level)
+        self.assertIn("limit_req_zone $binary_remote_addr zone=fastrdp-web-callback:10m rate=60r/m;", http_level)
+        for start, limit in (("location /web/", "limit_req zone=fastrdp-web burst=200 nodelay;"),
+                             ("location = /web/callback", "limit_req zone=fastrdp-web-callback burst=60 nodelay;")):
+            lines = [line.strip() for line in self.block(tls, start).splitlines()]
+            for want in (limit, "limit_req_status 429;", "proxy_pass http://127.0.0.1:8090;"):
+                self.assertIn(want, lines)
 
     def test_nginx_location(self):
         text = (OUT / "nginx-web-kdcproxy.conf").read_text()

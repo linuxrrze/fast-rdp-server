@@ -192,6 +192,31 @@
       fastrdp_web_kdcproxy_burst a whole number (docs/web-access.md#kdc-proxy).
     quiet: true
 
+# Role web_gateway's defaults: the webgate behind nginx. nginx refuses rate=0r/m, and the
+# webgate does not start with a plain-http issuer (it trusts TLS to the IdP, not the ID
+# token's signature). An issuer that is not set here is the role's default.
+- name: Webgate rate limits and OIDC issuer (web_gateway role)
+  vars:
+    rate: "{{ fastrdp_web_rate_per_minute | default(600) | string }}"
+    burst: "{{ fastrdp_web_burst | default(200) | string }}"
+    cb_rate: "{{ fastrdp_web_callback_rate_per_minute | default(60) | string }}"
+    cb_burst: "{{ fastrdp_web_callback_burst | default(60) | string }}"
+    issuer: "{{ fastrdp_web_oidc_issuer | default('') | string }}"
+  ansible.builtin.assert:
+    that:
+      - rate is match('^[0-9]+\Z') and rate | int >= 1
+      - burst is match('^[0-9]+\Z')
+      - cb_rate is match('^[0-9]+\Z') and cb_rate | int >= 1
+      - cb_burst is match('^[0-9]+\Z')
+      - >-
+        not fastrdp_web_enabled | default(false) | bool or issuer == '' or issuer is match('^https://')
+        or issuer is match('^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|\Z)')
+    fail_msg: >-
+      fastrdp_web_rate_per_minute and fastrdp_web_callback_rate_per_minute are whole
+      numbers of at least 1, fastrdp_web_burst and fastrdp_web_callback_burst whole
+      numbers; fastrdp_web_oidc_issuer is an https:// URL (docs/web-access.md).
+    quiet: true
+
 # Role web_gateway's defaults: approval notifications (docs/notifications.md). They only
 # fire for logins waiting for web approval, so other MFA modes are refused, not ignored.
 - name: Approval notification settings (web_gateway role)

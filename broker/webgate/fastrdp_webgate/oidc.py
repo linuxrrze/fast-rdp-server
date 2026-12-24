@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .config import OidcSection
+from .config import OidcSection, secure_url
 
 CLOCK_SKEW = 60
 
@@ -73,7 +73,7 @@ class Provider:
         if meta.get("issuer") != self.cfg.issuer:
             raise OidcError(f"discovery issuer {meta.get('issuer')!r} != configured {self.cfg.issuer!r}")
         for key in ("authorization_endpoint", "token_endpoint"):
-            if not meta.get(key, "").startswith(("https://", "http://127.0.0.1", "http://localhost")):
+            if not secure_url(meta.get(key)):
                 raise OidcError(f"discovery: bad {key}")
         self.meta = meta
 
