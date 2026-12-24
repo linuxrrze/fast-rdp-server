@@ -28,11 +28,11 @@ manager would also need user@UID.service to start before the TGT exists.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 
 from . import identity, pamauth, sysutil
+from .tickets import cache_type
 from .config import AuthSection
 from .identity import LocalUser
 
@@ -48,13 +48,6 @@ _PRINCIPAL = re.compile(r"^Default principal: (\S+)$", re.M)
 
 class TgtError(Exception):
     """No TGT. The message never contains the password."""
-
-
-def cache_type(name: str) -> str:
-    """'KCM:1500:123' -> 'KCM'; a bare path is a FILE cache (krb5_cc_resolve)."""
-    if ":" not in name or name.startswith("/"):
-        return "FILE"
-    return name.split(":", 1)[0].upper()
 
 
 def parse_caches(klist_out: str) -> list[tuple[str, str]]:
@@ -76,7 +69,7 @@ async def _is_users(principal: str, user: LocalUser, auth: AuthSection) -> bool:
     """The principal maps to `user` like an NLA login's (identity.resolve_principal)."""
     try:
         name, realm = identity.split_principal(principal)
-        found = await asyncio.to_thread(identity.resolve_principal, name, realm, auth)
+        found = await identity.lookup(identity.resolve_principal, name, realm, auth)
     except (identity.IdentityError, OSError):
         return False
     return found.uid == user.uid
@@ -106,7 +99,7 @@ async def _make_primary(user: LocalUser, auth: AuthSection, primary: tuple[str, 
 async def obtain(user: LocalUser, password: str, auth: AuthSection) -> None:
     """Get a TGT for `user` into the cache the user's session uses. Raises TgtError."""
     try:
-        ccname = await asyncio.to_thread(pamauth.establish_credentials, PAM_SERVICE, user.name, password)
+        ccname = await pamauth.run(pamauth.establish_credentials, PAM_SERVICE, user.name, password)
     except pamauth.PamError as exc:
         raise TgtError(f"PAM service {PAM_SERVICE}: {exc}") from None
     try:

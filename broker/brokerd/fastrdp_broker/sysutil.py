@@ -45,13 +45,25 @@ async def run(*argv: str, input: str | None = None, timeout: float = 30, check: 
             proc.communicate(input.encode() if input is not None else None), timeout
         )
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await _kill(proc)
         raise CommandError(f"timeout: {argv[0]} {argv[1] if len(argv) > 1 else ''}") from None
+    except BaseException:
+        # cancelled (the caller's own time limit, an abandoned login): no orphan left behind
+        await _kill(proc)
+        raise
     res = Result(proc.returncode, out.decode(errors="replace"), err.decode(errors="replace"))
     if check and res.rc != 0:
         raise CommandError(f"{describe(argv)} failed ({res.rc}): {summarize(res.stderr or res.stdout)}")
     return res
+
+
+async def _kill(proc: asyncio.subprocess.Process) -> None:
+    """Kill and reap a child that is no longer waited for (timeout or cancellation)."""
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+    await proc.wait()
 
 
 def describe(argv: tuple[str, ...] | list[str]) -> str:
@@ -184,9 +196,11 @@ async def run_dropped(user: LocalUser, *argv: str, env: dict[str, str] | None = 
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await _kill(proc)
         raise CommandError(f"timeout: {argv[0]}") from None
+    except BaseException:
+        await _kill(proc)
+        raise
     return Result(proc.returncode, out.decode(errors="replace"), err.decode(errors="replace"))
 
 

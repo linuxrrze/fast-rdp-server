@@ -260,7 +260,7 @@ class ProgressTests(_ProgressMixin, _BrokerHarness, unittest.IsolatedAsyncioTest
     async def test_only_when_asked(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         reader, writer = await asyncio.open_unix_connection(self.cfg.broker.socket)
         writer.write(json.dumps({"op": "login", "session_id": "s", "method": "tls", "user": "alice",
                                  "password": "pw"}).encode() + b"\n")
@@ -273,7 +273,7 @@ class ProgressTests(_ProgressMixin, _BrokerHarness, unittest.IsolatedAsyncioTest
     async def test_push(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         self.broker.mfa.cfg.privacyidea.push_timeout = 45
         progress, reply = await self.login_lines()
         self.assertTrue(reply["ok"], reply)
@@ -285,7 +285,7 @@ class ProgressTests(_ProgressMixin, _BrokerHarness, unittest.IsolatedAsyncioTest
     async def test_push_refused_still_reports(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = False
+        pi.poll_push.return_value = False
         progress, reply = await self.login_lines()
         self.assertEqual(reply, self.refused("mfa_timeout"))
         self.assertEqual(self.kinds(progress), [("mfa", "push")])
@@ -313,7 +313,7 @@ class ProgressTests(_ProgressMixin, _BrokerHarness, unittest.IsolatedAsyncioTest
     async def test_reconnect_grace(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         self.broker.grace.seconds = 300
         progress, _ = await self.login_lines()
         self.assertEqual(self.kinds(progress), [("mfa", "push"), ("session_start", None)])
@@ -331,7 +331,7 @@ class ProgressTests(_ProgressMixin, _BrokerHarness, unittest.IsolatedAsyncioTest
     async def test_errors_never_fail_the_login(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         with mock.patch.object(self.broker.waiting, "mfa", side_effect=RuntimeError("boom")), \
              mock.patch.object(self.broker.waiting, "session_start", side_effect=RuntimeError("boom")):
             progress, reply = await self.login_lines()
@@ -389,7 +389,7 @@ class PushOrWebProgressTests(_ProgressMixin, _ApprovalHarness, unittest.Isolated
 
     async def test_push_wins(self):
         self.pi.trigger_challenge.return_value = "tx"
-        self.pi.wait_for_push.return_value = True
+        self.pi.poll_push.return_value = True
         progress, reply = await self.login_lines()
         self.assertTrue(reply["ok"], reply)
         # the push's own message is not sent: the panel already offers both

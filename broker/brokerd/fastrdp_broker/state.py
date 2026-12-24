@@ -5,9 +5,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import asdict, dataclass, field
+
+
+log = logging.getLogger("fastrdp.state")
 
 
 @dataclass
@@ -46,8 +50,11 @@ class StateStore:
                     self.sessions[(s.user, s.backend)] = s
         except FileNotFoundError:
             pass
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as exc:
             # Corrupt state only costs reconnects to running sessions; start fresh.
+            log.error("%s is unreadable (%s): starting without session records; running GNOME and "
+                      "Plasma sessions are not reconnected to (the next login starts them anew)",
+                      self.path, str(exc) or type(exc).__name__)
             self.sessions = {}
 
     def save(self) -> None:

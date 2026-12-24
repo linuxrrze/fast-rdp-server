@@ -2,13 +2,16 @@
 # SPDX-FileCopyrightText: 2026 Marcel Ritter <marcel@linux-ng.de>
 """Minimal libpam binding (ctypes) for password checks and account management.
 
-Blocking: call through asyncio.to_thread().
+Blocking: call through run(), the PAM thread pool.
 """
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import ctypes.util
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_char_p, c_int, c_void_p
 
 PAM_SUCCESS = 0
@@ -73,6 +76,37 @@ class PamError(Exception):
         super().__init__(f"{step}: {text} ({code})")
         self.step = step
         self.code = code
+
+
+# PAM checks have their own threads: a slow stack (sssd offline, pam_faildelay after wrong
+# passwords) keeps none from the default executor (privacyIDEA, Keycloak), and the other
+# way round. At most MAX_PENDING checks run or wait; more are refused at once instead of
+# piling up behind checks that may never return.
+POOL_THREADS = 8
+MAX_PENDING = 64
+_pool = ThreadPoolExecutor(max_workers=POOL_THREADS, thread_name_prefix="fastrdp-pam")
+_pending = 0
+_pending_lock = threading.Lock()
+
+
+async def run(fn, *args):
+    """fn(*args) (authenticate, account_ok, establish_credentials) in the PAM pool.
+    Raises PamError (step "busy") when MAX_PENDING checks are under way already; a check
+    whose login was abandoned counts until its thread returns."""
+    global _pending
+    with _pending_lock:
+        if _pending >= MAX_PENDING:
+            raise PamError("busy", 0, f"{_pending} PAM checks pending")
+        _pending += 1
+    fut = _pool.submit(fn, *args)
+    fut.add_done_callback(_done)  # finished, or cancelled before it started
+    return await asyncio.wrap_future(fut)
+
+
+def _done(_fut) -> None:
+    global _pending
+    with _pending_lock:
+        _pending -= 1
 
 
 def _conversation(user: str, secret: bytes):

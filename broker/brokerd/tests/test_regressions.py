@@ -3,6 +3,7 @@
 """Regression tests for bugs found in review (docs/backends/ cross-check, 2026-10-19)."""
 
 import asyncio
+from collections import defaultdict
 import os
 import pwd
 import tempfile
@@ -137,6 +138,7 @@ class XrdpSessionTests(unittest.TestCase):
         broker = Broker.__new__(Broker)
         broker.state = self.state
         broker.backends = {"xrdp": self.backend}
+        broker.user_locks = defaultdict(asyncio.Lock)
         with mock.patch.object(sysutil, "run", FakeLoginctl({}).run):
             asyncio.run(broker.reap())
         self.assertIsNone(self.state.get(self.user.name, "xrdp"))

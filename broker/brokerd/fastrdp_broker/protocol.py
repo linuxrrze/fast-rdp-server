@@ -170,7 +170,13 @@ proxy module maps it to an RDP Set Error Info code ([MS-RDPBCGR] 2.2.5.1.1):
   "mfa_failed"   second factor rejected (also Deny on the approval page),
                  missing or MFA service unavailable                          -> 0x7
   "mfa_timeout"  push or web approval not given in time                      -> 0x409
-  "backend"      session could not be started                                -> 0x400
+  "backend"      session could not be started (also a command or file the
+                 broker needs failed: one error line in its log)             -> 0x400
+What the RDP client sets is checked before the first factor (Broker.check_login_request):
+an empty user name, "user", "password" or "desktop_hint" over 1024 characters, "width"
+outside 320..8192 or "height" outside 200..8192 (null: [defaults] geometry) are refused
+with "denied" and a log line. Fields only the module sets ("session_id",
+"keyboard_layout", "kdc_evidence", ...) stay protocol errors: no reply.
 "not_allowed" confirms the credentials, so a TLS password login that still owes its
 second factor gets "denied" instead (Broker.authz_reason). Receivers treat unknown
 reasons like "denied".
@@ -231,6 +237,17 @@ def peer_uid(writer: asyncio.StreamWriter) -> int:
     creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     _pid, uid, _gid = struct.unpack("3i", creds)
     return uid
+
+
+def peer_pid(writer: asyncio.StreamWriter) -> int | None:
+    """The peer's process id (SO_PEERCRED), None if it cannot be told."""
+    try:
+        sock: socket.socket = writer.get_extra_info("socket")
+        creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid, _uid, _gid = struct.unpack("3i", creds)
+    except Exception:  # noqa: BLE001 - only used to forget sessions of a proxy that is gone
+        return None
+    return pid if pid > 0 else None
 
 
 async def read_message(reader: asyncio.StreamReader) -> dict | None:

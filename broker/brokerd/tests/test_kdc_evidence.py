@@ -58,7 +58,7 @@ class KdcEvidenceLoginTests(unittest.IsolatedAsyncioTestCase):
         self.broker.mfa.cfg.mode = "push"
         self.broker.mfa.pi = mock.Mock()
         self.broker.mfa.pi.trigger_challenge.return_value = "tx1"
-        self.broker.mfa.pi.wait_for_push.return_value = False   # a push would be refused
+        self.broker.mfa.pi.poll_push.return_value = False   # a push would be refused
         self.broker.cfg.mfa.kdc_evidence_as_mfa = ["ind:pkinit", AMA]
 
     def nla(self, sid: str, evidence=None, principal: str = "alice@EXAMPLE.COM", **extra) -> dict:

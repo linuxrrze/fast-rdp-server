@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import time
 
-from .. import netcheck, sysutil
+from .. import sysutil
 from ..identity import LocalUser
 from ..state import Session
 from .base import Backend, BackendError, LoginRequest, Target
@@ -29,7 +29,10 @@ class PlasmaBackend(Backend):
     name = "plasma"
 
     def unit(self, user: LocalUser) -> str:
-        return self.bcfg.unit.format(user=user.name)
+        return self.session_unit(user.name)
+
+    async def alive(self, session: Session) -> bool:
+        return await self.unit_alive(session)
 
     def env_path(self, user: LocalUser) -> str:
         return os.path.join(self.cfg.broker.runtime_dir, "sessions", f"{user.name}.plasma.env")
@@ -46,11 +49,7 @@ class PlasmaBackend(Backend):
     async def ensure(self, req: LoginRequest) -> Target:
         user = req.user
         session = self.state.get(user.name, self.name)
-        if (
-            session is not None
-            and await sysutil.unit_active(self.unit(user))
-            and netcheck.listener_uids(session.port) == {user.uid}
-        ):
+        if await self.reusable(user, session):
             session.last_login = time.time()
             self.state.put(session)
             return self.target_for(session)

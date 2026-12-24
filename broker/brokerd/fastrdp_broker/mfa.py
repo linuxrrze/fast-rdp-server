@@ -10,7 +10,6 @@ import asyncio
 import logging
 import re
 import secrets
-import threading
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -19,7 +18,7 @@ from typing import Callable
 from .config import KEYCLOAK_OTP_MODES, PRIVACYIDEA_MODES, MfaSection
 from . import keycloak_otp
 from .keycloak_otp import KeycloakError, KeycloakOtp
-from .privacyidea import PrivacyIdea, PrivacyIdeaError
+from .privacyidea import MAX_POLL_ERRORS, PrivacyIdea, PrivacyIdeaError
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +78,9 @@ class CodeFailures:
         self.cfg = cfg
         self.clock = clock
         self.failures: dict[str, deque[float]] = {}
+        # codes being checked now (reserve()): each may turn out wrong, so parallel
+        # logins of an account get no more guesses than code_user_failures allows
+        self.checking: dict[str, int] = {}
 
     def _recent(self, account: str) -> deque[float]:
         times = self.failures.get(account, deque())
@@ -89,7 +91,18 @@ class CodeFailures:
         return times
 
     def blocked(self, account: str) -> bool:
-        return len(self._recent(account)) >= self.cfg.code_user_failures
+        return len(self._recent(account)) + self.checking.get(account, 0) >= self.cfg.code_user_failures
+
+    def reserve(self, account: str) -> None:
+        """A code of `account` goes to Keycloak now; release() when the answer is there."""
+        self.checking[account] = self.checking.get(account, 0) + 1
+
+    def release(self, account: str) -> None:
+        left = self.checking.get(account, 0) - 1
+        if left > 0:
+            self.checking[account] = left
+        else:
+            self.checking.pop(account, None)
 
     def record(self, account: str) -> None:
         times = self._recent(account)
@@ -419,13 +432,29 @@ class SecondFactor:
             raise MfaDenied("no challenge-capable token for user")
         log.info("push challenge sent to %s (transaction %s)", user, txid)
         notify_safely(notify, "push", self.cfg.privacyidea.push_timeout)
-        cancel = threading.Event()
+        # Polled from the event loop, a short request at a time: a waiting login holds
+        # no thread, so many of them never keep PAM or Keycloak checks from running.
+        deadline = time.monotonic() + self.cfg.privacyidea.push_timeout
+        errors = 0
         try:
-            return await asyncio.to_thread(self.pi.wait_for_push, user, txid, cancel)
+            while time.monotonic() < deadline:
+                try:
+                    state = await asyncio.to_thread(self.pi.poll_push, user, txid)
+                    errors = 0
+                except PrivacyIdeaError as exc:
+                    errors += 1
+                    if errors > MAX_POLL_ERRORS:
+                        raise
+                    log.warning("push of %s: poll failed (%s); trying again", user, exc)
+                    state = None
+                if state is not None:
+                    return bool(state)
+                await asyncio.sleep(max(0.0, min(self.cfg.privacyidea.poll_interval,
+                                                 deadline - time.monotonic())))
+            return False
         except asyncio.CancelledError:
             # The proxy gave up on the login (user closed the client), or the web
             # approval answered first (push_or_web): stop polling.
-            cancel.set()
             log.info("push wait for %s cancelled (transaction %s)", user, txid)
             raise
 
@@ -482,6 +511,17 @@ class SecondFactor:
             codes.open = False
         return "lab_keypress"
 
+    def _code_checked(self, account: str, task: asyncio.Future) -> None:
+        """A code check ended (done callback, before anybody waiting for it goes on)."""
+        self.code_failures.release(account)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is None and task.result() == keycloak_otp.WRONG:
+            self.code_failures.record(account)
+        elif exc is not None and not isinstance(exc, KeycloakError):
+            log.error("code check of %s failed: %r", account, exc)
+
     async def code_or_web(self, user: str, account: str, method: str, client_address: str | None,
                           codes: CodeEntry, notify: Notify | None = None) -> str:
         """A code typed on the waiting screen (checked by Keycloak) and the web approval at
@@ -524,7 +564,20 @@ class SecondFactor:
                 # The approval page's decision or timeout ends the wait also while Keycloak
                 # checks: web_approval_timeout bounds the whole wait (the check's thread
                 # finishes on its own; a right code then only ends its Keycloak session).
+                if self.code_failures.blocked(account):
+                    # codes of the account's other logins are being checked and may fill
+                    # code_user_failures: this one is not sent (no attempt)
+                    log.warning("%s: code entry closed (wrong codes and codes being checked reach "
+                                "[mfa] code_user_failures = %d), approval page only",
+                                account, self.cfg.code_user_failures)
+                    codes.open = False
+                    prompt("blocked")
+                    return await web
+                self.code_failures.reserve(account)
                 check = asyncio.ensure_future(asyncio.to_thread(self.kc.check, user, typed.result()))
+                # also when this login is gone before Keycloak answers (decided on the
+                # approval page, abandoned): a wrong code still counts for the account
+                check.add_done_callback(lambda task: self._code_checked(account, task))
                 await asyncio.wait({web, check}, return_when=asyncio.FIRST_COMPLETED)
                 if web.done():  # decided on the approval page meanwhile: that counts (a Deny too)
                     return await web
@@ -545,8 +598,7 @@ class SecondFactor:
                     codes.open = False
                     prompt(result)
                     return await web
-                attempts -= 1
-                self.code_failures.record(account)
+                attempts -= 1  # counted for the account by _code_checked()
                 log.warning("%s: wrong code on the waiting screen (%s login from %s); %d attempt(s) left",
                             account, method, client_address, attempts)
                 if attempts <= 0:

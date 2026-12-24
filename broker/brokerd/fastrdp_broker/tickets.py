@@ -34,6 +34,7 @@ log = logging.getLogger("fastrdp.tickets")
 EXPIRING_S = 3600
 RENEW_ENDING_S = 86400
 KLIST_TIMEOUT_S = 5
+KLIST_PARALLEL = 8  # klist processes at a time (fastrdpctl status with many session users)
 # klist output independent of the broker's and the host's locale and time zone.
 KLIST_ENV = {"LC_ALL": "C", "TZ": "UTC"}
 
@@ -136,11 +137,19 @@ def find_tgt(cache: Cache) -> Ticket | None:
     return tgts[0] if tgts else None
 
 
+def tgt_renewable(tgt: Ticket) -> bool:
+    """The TGT can still be renewed: flag R (without flags in the output: a renew-until
+    time) and a renew-until time after its expiry (else nothing is left to renew into)."""
+    renewable = ("R" in tgt.flags) if tgt.flags else tgt.renew_until is not None
+    return renewable and tgt.renew_until is not None and tgt.renew_until > tgt.expires
+
+
 def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cache_type(name: str) -> str:
+    """'KCM:1500:123' -> 'KCM'; a bare path is a FILE cache (krb5_cc_resolve)."""
     if ":" not in name or name.startswith("/"):
         return "FILE"
     return name.split(":", 1)[0].upper()
@@ -155,9 +164,7 @@ def describe(cache: Cache | None, now: float | None = None) -> dict:
     tgt = find_tgt(cache)
     if tgt is None:
         return {**info, "state": "none", "error": "no TGT in the default cache"}
-    renewable = ("R" in tgt.flags) if tgt.flags else tgt.renew_until is not None
-    if tgt.renew_until is not None and tgt.renew_until <= tgt.expires:
-        renewable = False  # nothing left to renew into
+    renewable = tgt_renewable(tgt)
     info.update(expires=_iso(tgt.expires), expires_in=int(tgt.expires - now), renewable=renewable)
     if tgt.renew_until is not None:
         info.update(renew_until=_iso(tgt.renew_until), renew_in=int(tgt.renew_until - now))
@@ -196,8 +203,15 @@ async def query(user: LocalUser, now: float | None = None) -> dict:
 
 
 async def query_all(users: list[LocalUser]) -> dict[str, dict]:
-    """query() for each user, concurrently (each klist has its own timeout)."""
-    results = await asyncio.gather(*(query(u) for u in users))
+    """query() for each user, at most KLIST_PARALLEL at a time (each klist has its own
+    timeout)."""
+    limit = asyncio.Semaphore(KLIST_PARALLEL)
+
+    async def one(user: LocalUser) -> dict:
+        async with limit:
+            return await query(user)
+
+    results = await asyncio.gather(*(one(u) for u in users))
     return {u.name: r for u, r in zip(users, results)}
 
 

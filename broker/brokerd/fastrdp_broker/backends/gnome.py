@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import time
 
-from .. import netcheck, sysutil
+from .. import sysutil
 from ..identity import LocalUser
 from ..state import Session
 from .base import Backend, BackendError, LoginRequest, Target
@@ -33,14 +33,11 @@ class GnomeBackend(Backend):
     name = "gnome"
 
     def unit(self, user: LocalUser) -> str:
-        return self.bcfg.unit.format(user=user.name)
+        return self.session_unit(user.name)
 
-    async def _running(self, user: LocalUser, session: Session | None) -> bool:
-        return (
-            session is not None
-            and await sysutil.unit_active(self.unit(user))
-            and netcheck.listener_uids(session.port) == {user.uid}
-        )
+    async def alive(self, session: Session) -> bool:
+        # a session the user ended from inside (log out) leaves an inactive unit
+        return await self.unit_alive(session)
 
     async def blocked_by(self, user: LocalUser) -> str | None:
         """GDM refuses a headless session while the user has another open graphical one
@@ -66,7 +63,7 @@ class GnomeBackend(Backend):
     async def ensure(self, req: LoginRequest) -> Target:
         user = req.user
         session = self.state.get(user.name, self.name)
-        if await self._running(user, session):
+        if await self.reusable(user, session):
             session.last_login = time.time()
             self.state.put(session)
             return self.target_for(session)

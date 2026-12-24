@@ -210,7 +210,7 @@ class SecondFactorTests(unittest.IsolatedAsyncioTestCase):
     async def test_otp_or_push_without_otp_pushes(self):
         sf = self.factor("otp_or_push")
         sf.pi.trigger_challenge.return_value = "tx"
-        sf.pi.wait_for_push.return_value = True
+        sf.pi.poll_push.return_value = True
         self.assertEqual(await sf.verify("alice", None, "pw"), "push")
         sf.pi.trigger_challenge.assert_called_with("alice", "pw")
         sf.pi.check_otp.assert_not_called()
@@ -218,7 +218,7 @@ class SecondFactorTests(unittest.IsolatedAsyncioTestCase):
     async def test_push_mode_ignores_otp(self):
         sf = self.factor("push")
         sf.pi.trigger_challenge.return_value = "tx"
-        sf.pi.wait_for_push.return_value = True
+        sf.pi.poll_push.return_value = True
         self.assertEqual(await sf.verify("alice", "123456", "pw"), "push")
         sf.pi.check_otp.assert_not_called()
 
@@ -228,28 +228,30 @@ class SecondFactorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(mfa.MfaDenied):
             await sf.verify("alice", None, "pw")
         sf.pi.trigger_challenge.return_value = "tx"
-        sf.pi.wait_for_push.return_value = False
+        sf.pi.poll_push.return_value = False
         with self.assertRaises(mfa.MfaDenied):
             await sf.verify("alice", None, "pw")
 
     async def test_cancelled_push_wait_stops_polling(self):
         sf = self.factor("push")
         sf.pi.trigger_challenge.return_value = "tx"
-        started, events = threading.Event(), []
+        sf.cfg.privacyidea.poll_interval = 0.01
+        started = threading.Event()
 
-        def wait_for_push(user, txid, cancel):
-            events.append(cancel)
+        def poll_push(user, txid):  # never answered
             started.set()
-            return cancel.wait(10) and False
+            return None
 
-        sf.pi.wait_for_push.side_effect = wait_for_push
+        sf.pi.poll_push.side_effect = poll_push
         task = asyncio.create_task(sf.verify("alice", None, "pw"))
         await asyncio.to_thread(started.wait, 5)
         with self.assertLogs("fastrdp_broker.mfa", "INFO") as logs:
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-        self.assertTrue(events[0].is_set())
+        polls = sf.pi.poll_push.call_count
+        await asyncio.sleep(0.1)
+        self.assertEqual(sf.pi.poll_push.call_count, polls)
         self.assertIn("push wait for alice cancelled", logs.output[-1])
 
 
@@ -889,14 +891,14 @@ class ServerPolicyTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
     async def test_otp_or_push_falls_back_to_push(self):
         pi = self.set_mfa("otp_or_push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         self.assertTrue((await self.login(password="password"))["ok"])
         pi.trigger_challenge.assert_called_with("alice", "password")
 
     async def test_push_denied(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = False
+        pi.poll_push.return_value = False
         self.assertEqual(await self.nla(), self.refused("mfa_timeout"))
         self.ensure.assert_not_called()
 
@@ -973,7 +975,10 @@ class ServerPolicyTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.nla())["ok"])
         req = self.ensure.call_args.args[0]
         self.assertEqual((req.width, req.height), (1920, 1080))
-        self.assertEqual(await self.nla(width=100000, height=10), {})  # protocol error: dropped
+        # the client's desktop size: refused with a reply before the first factor
+        with self.assertLogs("fastrdp.broker", "WARNING") as logs:
+            self.assertEqual(await self.nla(width=100000, height=10), self.refused("denied"))
+        self.assertIn("invalid field 'width' (100000); accepted: 320..8192", logs.output[-1])
         self.assertEqual(await self.nla(session_id="x" * 65), {})
 
     async def test_desktop_restriction(self):
@@ -1035,32 +1040,32 @@ class AbandonedLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
         await writer.drain()
         return reader, writer
 
+    async def assert_push_stopped(self, poll):
+        polls = poll.call_count
+        await asyncio.sleep(0.1)
+        self.assertEqual(poll.call_count, polls, "push wait still running")
+
     def blocking_push(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        started, cancels = threading.Event(), []
+        self.broker.mfa.cfg.privacyidea.poll_interval = 0.01
+        started = threading.Event()
 
-        def wait_for_push(user, txid, cancel):
-            cancels.append(cancel)
+        def poll_push(user, txid):  # never answered
             started.set()
-            cancel.wait(30)
-            return False
+            return None
 
-        pi.wait_for_push.side_effect = wait_for_push
-        return started, cancels
+        pi.poll_push.side_effect = poll_push
+        return started, pi.poll_push
 
     async def test_push_wait_cancelled_when_proxy_closes(self):
-        started, cancels = self.blocking_push()
+        started, poll = self.blocking_push()
         _, writer = await self.pending_login()
         self.assertTrue(await asyncio.to_thread(started.wait, 5))
         with self.assertLogs("fastrdp.broker", "INFO") as logs:
             writer.close()
-            for _ in range(100):
-                if cancels[0].is_set():
-                    break
-                await asyncio.sleep(0.02)
-            await asyncio.sleep(0.05)
-        self.assertTrue(cancels[0].is_set(), "push wait still running")
+            await asyncio.sleep(0.2)
+        await self.assert_push_stopped(poll)
         self.assertTrue(any("login of session s1 abandoned" in line for line in logs.output), logs.output)
         self.assertFalse(any("ERROR" in line for line in logs.output), logs.output)
         self.ensure.assert_not_called()
@@ -1099,7 +1104,7 @@ class AbandonedLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.broker.active, {})  # never routed, never "connected"
 
     async def test_data_while_pending_is_a_protocol_error(self):
-        started, cancels = self.blocking_push()
+        started, poll = self.blocking_push()
         reader, writer = await self.pending_login()
         self.assertTrue(await asyncio.to_thread(started.wait, 5))
         with self.assertLogs("fastrdp.broker", "WARNING") as logs:
@@ -1107,7 +1112,7 @@ class AbandonedLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
             await writer.drain()
             self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")  # closed, no reply
         writer.close()
-        self.assertTrue(cancels[0].is_set())
+        await self.assert_push_stopped(poll)
         self.assertIn("data received while a login was pending", logs.output[-1])
 
 

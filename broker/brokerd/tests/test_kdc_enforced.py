@@ -45,7 +45,7 @@ class KdcEnforcedLoginTests(unittest.IsolatedAsyncioTestCase):
         self.broker.mfa.cfg.mode = "push"
         self.broker.mfa.pi = mock.Mock()
         self.broker.mfa.pi.trigger_challenge.return_value = "tx1"
-        self.broker.mfa.pi.wait_for_push.return_value = False   # a push would be refused
+        self.broker.mfa.pi.poll_push.return_value = False   # a push would be refused
         self.broker.cfg.mfa.nla_kdc_enforced = True
 
     def nla(self, sid: str, principal: str = "alice@EXAMPLE.COM", **extra) -> dict:

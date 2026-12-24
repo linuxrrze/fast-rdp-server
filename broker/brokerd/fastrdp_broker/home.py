@@ -36,6 +36,8 @@ import errno
 import logging
 import os
 import stat
+import threading
+import time
 from concurrent.futures import Executor
 from dataclasses import dataclass
 
@@ -69,6 +71,103 @@ class Inspection:
     parent: str = ""        # existing parent ("missing")
     missing: str = ""       # first missing ancestor ("no_parent")
     detail: str = ""        # "bad", "unknown", "no_parent": why
+
+
+class HomePool:
+    """Threads for the broker's (root's) looks into users' home directories, which may
+    hang on a network file system whose server is down.
+
+    Every call gets a thread of its own, and the caller a time limit. A call that
+    outlives its limit keeps its thread until the file system answers (a thread in a
+    system call cannot be stopped), but nothing else waits for that thread. Once
+    PER_MOUNT calls below one mount point are stuck like this, further calls below
+    that mount are refused at once (TimeoutError, as if they had run into the limit)
+    until one of them returns: one hung server costs PER_MOUNT threads and never the
+    looks into homes elsewhere. MAX_STUCK bounds the stuck threads of all mounts.
+
+    The mount point is the longest one in /proc/self/mountinfo that holds the path; for
+    homes that an automounter has not mounted yet that is the automount point, which
+    homes on other servers may share. The event loop only (the counters); the threads
+    only run the call."""
+
+    PER_MOUNT = 2
+    MAX_STUCK = 32
+
+    def __init__(self, mountinfo: str = MOUNTINFO):
+        self.mountinfo = mountinfo
+        self.stuck: dict[str, int] = {}   # mount point -> calls past their limit, still running
+        self.refusing: set[str] = set()   # mount points whose refusal was logged
+
+    def mount_point(self, path: str) -> str:
+        table = mounts(self.mountinfo)
+        probe = os.path.normpath(path) if os.path.isabs(path) else "/"
+        while probe != "/" and probe not in table:
+            probe = os.path.dirname(probe)
+        return probe
+
+    async def run(self, path: str, timeout: float, fn, *args):
+        """fn(*args), which looks at `path`, with a time limit. Raises TimeoutError."""
+        mount = self.mount_point(path)
+        if self.stuck.get(mount, 0) >= self.PER_MOUNT or sum(self.stuck.values()) >= self.MAX_STUCK:
+            if mount not in self.refusing:
+                self.refusing.add(mount)
+                log.warning("%d look(s) into home directories below %s have not returned (hung network "
+                            "file system?): home directories there are not looked at until one does "
+                            "(no ~/.config/fastrdp/desktop, no home directory check)",
+                            self.stuck.get(mount, 0) or sum(self.stuck.values()), mount)
+            raise TimeoutError
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future = loop.create_future()
+        state = {"late": False, "waiting": True, "started": time.monotonic()}
+
+        def finished(value, exc) -> None:  # in the event loop
+            if state["late"]:
+                left = self.stuck.get(mount, 0) - 1
+                if left > 0:
+                    self.stuck[mount] = left
+                else:
+                    self.stuck.pop(mount, None)
+                    if mount in self.refusing:
+                        self.refusing.discard(mount)
+                        log.info("home directories below %s answer again (after %.0fs)", mount,
+                                 time.monotonic() - state["started"])
+            if not state["waiting"] or result.done():
+                return
+            if exc is not None:
+                result.set_exception(exc)
+            else:
+                result.set_result(value)
+
+        def work() -> None:
+            value = exc = None
+            try:
+                value = fn(*args)
+            except Exception as e:  # noqa: BLE001 - handed to the caller
+                exc = e
+            try:
+                loop.call_soon_threadsafe(finished, value, exc)
+            except RuntimeError:  # the loop is closed (shutdown)
+                pass
+
+        threading.Thread(target=work, name="fastrdp-home", daemon=True).start()
+        try:
+            return await asyncio.wait_for(asyncio.shield(result), timeout)
+        except TimeoutError:
+            state["late"] = True
+            self.stuck[mount] = self.stuck.get(mount, 0) + 1
+            raise
+        finally:
+            state["waiting"] = False
+
+    def shutdown(self, wait: bool = True) -> None:
+        """Nothing to stop (as Executor.shutdown): the threads are daemons."""
+
+
+async def call(pool: HomePool | Executor, path: str, timeout: float, fn, *args):
+    """fn(*args), a look at `path`, in the home pool with a time limit (TimeoutError)."""
+    if isinstance(pool, HomePool):
+        return await pool.run(path, timeout, fn, *args)
+    return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(pool, fn, *args), timeout)
 
 
 def _unescape(field: str) -> str:
@@ -226,18 +325,17 @@ def creation_refusal(parent: str, roots=DEFAULT_ROOTS, mountinfo: str = MOUNTINF
     return None
 
 
-async def prepare(user: LocalUser, mode: str, pool: Executor, timeout: float,
+async def prepare(user: LocalUser, mode: str, pool: HomePool | Executor, timeout: float,
                   roots=DEFAULT_ROOTS) -> None:
     """Check (and with mode "create" create) the user's home; HomeError if unusable."""
     if mode == "off":
         return
-    loop = asyncio.get_running_loop()
     timeout = timeout or 3.0  # home_read_timeout = 0 (never read homes) still stats it
+    home = user.home
 
     async def in_pool(fn, *args):
-        return await asyncio.wait_for(loop.run_in_executor(pool, fn, *args), timeout)
+        return await call(pool, home, timeout, fn, *args)
 
-    home = user.home
     try:
         ins = await in_pool(inspect, home)
         if ins.state == "missing" and mode == "create":
@@ -251,6 +349,9 @@ async def prepare(user: LocalUser, mode: str, pool: Executor, timeout: float,
         log.warning("%s: no answer from %s within %.1fs (home on a hung network filesystem?); "
                     "home directory not checked", user.name, home, timeout)
         return
+    except OSError as exc:  # e.g. EHOSTDOWN from a soft NFS mount (ETIMEDOUT is a TimeoutError)
+        raise HomeError(f"home directory {home} of {user.name} cannot be checked: "
+                        f"{exc.strerror or exc}") from None
 
     if ins.state == "unknown":
         # Kerberized NFS (no root credentials) or root_squash: the user's session may

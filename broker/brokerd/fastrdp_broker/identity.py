@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import ctypes.util
 import errno
@@ -13,6 +14,7 @@ import logging
 import os
 import pwd
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .config import AuthSection, Config
@@ -42,6 +44,18 @@ class LocalUser:
     gid: int
     home: str
     groups: frozenset[str]
+
+
+# NSS and krb5 lookups (getpwnam, getgrouplist, krb5_aname_to_localname: SSSD, which may
+# take seconds or hang) never run in the broker's event loop, and have their own threads
+# so that slow lookups and PAM or MFA checks do not wait for each other.
+_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="fastrdp-nss")
+
+
+async def lookup(fn, *args):
+    """fn(*args) (resolve, resolve_login, resolve_principal, names_other_account) in the
+    lookup pool."""
+    return await asyncio.get_running_loop().run_in_executor(_pool, fn, *args)
 
 
 def split_principal(principal: str) -> tuple[str, str]:

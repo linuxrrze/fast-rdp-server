@@ -135,7 +135,7 @@ class GraceLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
         self.broker.grace.clock = self.clock
         self.pi = self.set_mfa("push", exempt=["mfa-exempt"])
         self.pi.trigger_challenge.return_value = "tx"
-        self.pi.wait_for_push.return_value = True
+        self.pi.poll_push.return_value = True
 
     def enable(self, seconds=300, same_address=True):
         self.broker.grace.seconds = seconds
@@ -237,10 +237,10 @@ class GraceLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_mfa_records_nothing(self):
         self.enable()
-        self.pi.wait_for_push.return_value = False
+        self.pi.poll_push.return_value = False
         self.assertEqual(await self.nla_at(), self.refused("mfa_timeout"))
         self.assertEqual(len(self.broker.grace.entries), 0)
-        self.pi.wait_for_push.return_value = True
+        self.pi.poll_push.return_value = True
         await self.nla_at()
         self.assertEqual(self.pushes, 2)
 

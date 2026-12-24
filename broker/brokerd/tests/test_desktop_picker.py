@@ -101,6 +101,9 @@ class _PickerHarness(_BrokerHarness):
         self.cfg.broker.session_tgt = "off"  # GNOME/Plasma logins: no PAM TGT step here
         # GNOME asks logind whether another graphical session blocks it: nothing does here
         self.broker.backends["gnome"].blocked_by = mock.AsyncMock(return_value=None)
+        # the units of recorded GNOME/Plasma sessions run (Backend.unit_alive asks systemd)
+        for name in ("gnome", "plasma"):
+            self.broker.backends[name].alive = mock.AsyncMock(return_value=True)
 
     async def picker_login(self, answer=None, *, raw=None, timeout=10, after_prompt=None,
                            raw_first=False, **kw):
@@ -239,11 +242,11 @@ class PickerTests(_PickerHarness, unittest.IsolatedAsyncioTestCase):
     async def test_after_mfa(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         progress, reply = await self.picker_login("gnome")
         self.assertEqual([p["progress"] for p in progress], ["mfa", "choose_desktop", "session_start"])
         self.assertEqual(reply["desktop"], "gnome")
-        pi.wait_for_push.return_value = False                    # MFA refused: no picker
+        pi.poll_push.return_value = False                    # MFA refused: no picker
         progress, reply = await self.picker_login("gnome")
         self.assertEqual(([p["progress"] for p in progress], reply), (["mfa"], self.refused("mfa_timeout")))
 
@@ -413,12 +416,11 @@ class PickerProtocolTests(_PickerHarness, unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def wait_for_push(user, txid, cancel):
+        def poll_push(user, txid):  # never answered
             loop.call_soon_threadsafe(started.set)
-            cancel.wait(30)
-            return False
+            return None
 
-        pi.wait_for_push.side_effect = wait_for_push
+        pi.poll_push.side_effect = poll_push
 
         reader, writer = await asyncio.open_unix_connection(self.cfg.broker.socket)
         writer.write(json.dumps({"op": "login", "session_id": "s1", "method": "tls", "user": "alice",

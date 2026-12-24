@@ -131,7 +131,7 @@ class SessionTgtGroupsLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCas
         self.ensure.assert_not_called()
         # everybody else: SSO without a password works as with session_tgt = auto
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         for who in ("alice", "kai"):
             with self.subTest(who):
                 self.assertTrue((await self.gnome(who, password=None))["ok"])
@@ -170,7 +170,7 @@ class SessionTgtGroupsLoginTests(_BrokerHarness, unittest.IsolatedAsyncioTestCas
     async def test_reconnect_grace_does_not_bypass_required_group(self):
         pi = self.set_mfa("push")
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         self.broker.grace.seconds = 300
         addr = {"client_address": "192.0.2.10"}
         self.assertTrue((await self.gnome("nina", **addr))["ok"])       # push, grace recorded

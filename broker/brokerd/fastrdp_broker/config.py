@@ -264,6 +264,13 @@ CODE_ATTEMPTS = (1, 10)
 CODE_USER_FAILURES = (1, 100)
 CODE_FAILURE_WINDOW = (60, 86400)
 VALID_SESSION_TGT = ("auto", "off", "required")
+TOKEN_TTL = (5, 3600)               # seconds ([broker] and [web] token_ttl)
+SESSION_START_TIMEOUT = (5, 600)    # seconds
+OTP_LENGTH = (4, 16)                # digits of an OTP appended to the password
+PRIVACYIDEA_TIMEOUT = (1, 120)      # seconds per request
+PRIVACYIDEA_PUSH_TIMEOUT = (5, 600)
+PRIVACYIDEA_POLL_INTERVAL = (0.2, 60)
+DESKTOP_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DOMAIN_NAME = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*")
 VALID_HOME_CHECK = ("create", "check", "off")
 VALID_DESKTOP_PICKER = ("never", "if_multiple", "always")
@@ -301,6 +308,34 @@ def _section(cls, data: dict, where: str):
     if unknown:
         raise ConfigError(f"[{where}]: unknown keys: {', '.join(sorted(unknown))}")
     return cls(**data)
+
+
+def _strings(section, where: str, *keys: str) -> None:
+    """Each key of the section is a string (never a list or a number)."""
+    for key in keys:
+        if not isinstance(getattr(section, key), str):
+            raise ConfigError(f"[{where}] {key} must be a string")
+
+
+def _string_list(section, where: str, *keys: str) -> None:
+    """Each key is a list of non-empty strings: a bare string would be taken letter by
+    letter (set("rdp-users")) or matched as a substring ("27.0.0.1" in "127.0.0.1")."""
+    for key in keys:
+        value = getattr(section, key)
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            raise ConfigError(f"[{where}] {key} must be a list of strings, e.g. [\"a\", \"b\"]")
+
+
+def _bools(section, where: str, *keys: str) -> None:
+    for key in keys:
+        if not isinstance(getattr(section, key), bool):
+            raise ConfigError(f"[{where}] {key} must be true or false")
+
+
+def _number(section, where: str, key: str, lo: float, hi: float, whole: bool = True) -> None:
+    value = getattr(section, key)
+    if isinstance(value, bool) or not isinstance(value, int if whole else (int, float)) or not lo <= value <= hi:
+        raise ConfigError(f"[{where}] {key} must be {'a whole number' if whole else 'a number'} in {lo}..{hi}")
 
 
 def parse_ui(raw: dict) -> UiSection:
@@ -451,11 +486,17 @@ def parse(raw: dict) -> Config:
     raw = dict(raw)
     broker_raw = dict(raw.pop("broker", {}))
     if "port_range" in broker_raw:
-        lo, hi = broker_raw["port_range"]
-        if not (1024 < lo < hi < 65536):
+        ports = broker_raw["port_range"]
+        if not isinstance(ports, list) or len(ports) != 2 or not all(
+            isinstance(p, int) and not isinstance(p, bool) for p in ports
+        ) or not (1024 < ports[0] < ports[1] < 65536):
             raise ConfigError("[broker] port_range must be [low, high] within 1025..65535")
-        broker_raw["port_range"] = (lo, hi)
+        broker_raw["port_range"] = (ports[0], ports[1])
     broker = _section(BrokerSection, broker_raw, "broker")
+    _strings(broker, "broker", "socket", "token_socket", "proxy_user", "socket_group", "state_dir",
+             "runtime_dir")
+    _number(broker, "broker", "token_ttl", *TOKEN_TTL)
+    _number(broker, "broker", "session_start_timeout", *SESSION_START_TIMEOUT)
     if (
         isinstance(broker.home_read_timeout, bool)
         or not isinstance(broker.home_read_timeout, (int, float))
@@ -496,6 +537,9 @@ def parse(raw: dict) -> Config:
     auth = _section(AuthSection, dict(raw.pop("auth", {})), "auth")
     if not isinstance(auth.strip_realm, bool):
         raise ConfigError("[auth] strip_realm must be true or false")
+    _string_list(auth, "auth", "realms", "allow_groups")
+    _strings(auth, "auth", "pam_service")
+    _bools(auth, "auth", "allow_tls_password_login")
     if not isinstance(auth.domains, list) or not all(
         isinstance(d, str) and DOMAIN_NAME.fullmatch(d) for d in auth.domains
     ):
@@ -510,6 +554,22 @@ def parse(raw: dict) -> Config:
     web = _section(WebSection, dict(raw.pop("web", {})), "web")
     mfa.privacyidea = pi
     mfa.keycloak = kc
+    _bools(web, "web", "enabled")
+    _strings(web, "web", "gateway_user")
+    _string_list(web, "web", "allowed_clients")
+    _number(web, "web", "token_ttl", *TOKEN_TTL)
+    _string_list(mfa, "mfa", "exempt_groups")
+    _bools(mfa, "mfa", "yubikey_otp")
+    lo, hi = OTP_LENGTH
+    if not isinstance(mfa.otp_lengths, list) or not all(
+        isinstance(n, int) and not isinstance(n, bool) and lo <= n <= hi for n in mfa.otp_lengths
+    ):
+        raise ConfigError(f"[mfa] otp_lengths must be a list of whole numbers in {lo}..{hi}, e.g. [6]")
+    _strings(pi, "mfa.privacyidea", "url", "realm", "ca_file", "service_user", "service_password_file")
+    _bools(pi, "mfa.privacyidea", "verify_tls")
+    _number(pi, "mfa.privacyidea", "timeout", *PRIVACYIDEA_TIMEOUT, whole=False)
+    _number(pi, "mfa.privacyidea", "push_timeout", *PRIVACYIDEA_PUSH_TIMEOUT, whole=False)
+    _number(pi, "mfa.privacyidea", "poll_interval", *PRIVACYIDEA_POLL_INTERVAL, whole=False)
     if mfa.mode not in VALID_MFA_MODES:
         raise ConfigError(f"[mfa] mode must be one of {VALID_MFA_MODES}")
     if mfa.mode in PRIVACYIDEA_MODES and not pi.url:
@@ -594,7 +654,14 @@ def parse(raw: dict) -> Config:
 
     desktops: dict[str, Desktop] = {}
     for name, d in raw.pop("desktops", {}).items():
+        if not DESKTOP_NAME.fullmatch(name):
+            # as desktopprefs.SAFE_DESKTOP: any other name could not be stored as a preference
+            raise ConfigError(f"[desktops.{name}]: desktop names are 1..64 letters, digits, _ or -")
+        if not isinstance(d, dict):
+            raise ConfigError(f"[desktops.{name}] must be a table")
         desk = _section(Desktop, {"name": name, **d}, f"desktops.{name}")
+        _strings(desk, f"desktops.{name}", "backend", "label", "xsession")
+        _string_list(desk, f"desktops.{name}", "groups")
         if desk.backend not in VALID_BACKENDS:
             raise ConfigError(f"[desktops.{name}] backend must be one of {VALID_BACKENDS}")
         if desk.backend == "xrdp" and not desk.xsession:

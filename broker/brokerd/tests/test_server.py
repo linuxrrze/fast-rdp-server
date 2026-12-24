@@ -177,13 +177,13 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.broker.mfa.cfg.mode = "push"
         self.broker.mfa.pi = mock.Mock()
         self.broker.mfa.pi.trigger_challenge.return_value = "tx1"
-        self.broker.mfa.pi.wait_for_push.return_value = True
+        self.broker.mfa.pi.poll_push.return_value = True
         reply = await request(self.cfg.broker.socket, {
             "op": "login", "session_id": "s8", "method": "nla", "user": "alice",
             "principal": "alice@EXAMPLE.COM", "password": "pw",
         })
         self.assertTrue(reply["ok"])
-        self.broker.mfa.pi.wait_for_push.assert_called_with("alice", "tx1", mock.ANY)
+        self.broker.mfa.pi.poll_push.assert_called_with("alice", "tx1")
 
     async def test_token_socket_rejects_non_root(self):
         tok = self.broker.tokens.issue("alice", None)

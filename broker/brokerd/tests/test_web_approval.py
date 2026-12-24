@@ -444,16 +444,19 @@ class PushOrWebTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.pi.trigger_challenge.return_value = "tx"
-        self.cancels = []
+        self.mfa_cfg.privacyidea.poll_interval = 0.01
         self.started = threading.Event()
 
-        def wait_for_push(user, txid, cancel):  # never approved; stops when cancelled
-            self.cancels.append(cancel)
+        def poll_push(user, txid):  # never approved
             self.started.set()
-            cancel.wait(30)
-            return False
+            return None
 
-        self.pi.wait_for_push.side_effect = wait_for_push
+        self.pi.poll_push.side_effect = poll_push
+
+    async def assert_push_stopped(self):
+        polls = self.pi.poll_push.call_count
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.pi.poll_push.call_count, polls, "push still polling")
 
     async def test_web_wins(self):
         login = self.start()
@@ -463,18 +466,16 @@ class PushOrWebTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
             await self.decide(rid)
             reply = await login
         self.assertTrue(reply["ok"], reply)
-        self.assertTrue(self.cancels[0].is_set(), "push still polling")
+        await self.assert_push_stopped()
         self.assertTrue(any("push wait for alice cancelled" in line for line in logs.output), logs.output)
 
     async def test_push_wins(self):
         release = threading.Event()
 
-        def wait_for_push(user, txid, cancel):
-            self.cancels.append(cancel)
-            release.wait(5)
-            return True
+        def poll_push(user, txid):
+            return True if release.is_set() else None
 
-        self.pi.wait_for_push.side_effect = wait_for_push
+        self.pi.poll_push.side_effect = poll_push
         self.broker.grace.seconds = 300
         login = self.start()
         (rid,) = await self.wait_pending()
@@ -490,21 +491,21 @@ class PushOrWebTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.to_thread(self.started.wait, 5))
         await self.decide(rid, approve=False)
         self.assertEqual(await login, self.refused("mfa_failed"))
-        self.assertTrue(self.cancels[0].is_set())
+        await self.assert_push_stopped()
         self.ensure.assert_not_called()
 
     async def test_push_refused_fails_and_removes_web_entry(self):
-        # wait_for_push ends without approval well before push_timeout: the final check refused it
-        self.pi.wait_for_push.side_effect = None
-        self.pi.wait_for_push.return_value = False
+        # the push ends without approval well before push_timeout: the final check refused it
+        self.pi.poll_push.side_effect = None
+        self.pi.poll_push.return_value = False
         self.assertEqual(await self.login(client_address=ADDR), self.refused("mfa_failed"))
         self.assertEqual(self.broker.mfa.approvals.pending, {})
         self.ensure.assert_not_called()
 
     async def test_push_timed_out_web_still_approves(self):
         self.mfa_cfg.privacyidea.push_timeout = 0
-        self.pi.wait_for_push.side_effect = None
-        self.pi.wait_for_push.return_value = False
+        self.pi.poll_push.side_effect = None
+        self.pi.poll_push.return_value = False
         login = self.start()
         (rid,) = await self.wait_pending()
         await asyncio.sleep(0.05)
@@ -537,7 +538,7 @@ class PushOrWebTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         login = self.start()
         await self.wait_pending()
         self.assertEqual(await login, self.refused("mfa_timeout"))
-        self.assertTrue(self.cancels[0].is_set())
+        await self.assert_push_stopped()
         self.assertEqual(self.broker.mfa.approvals.pending, {})
 
     async def test_proxy_drop_stops_both(self):
@@ -546,11 +547,11 @@ class PushOrWebTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.to_thread(self.started.wait, 5))
         writer.close()
         for _ in range(250):
-            if not self.broker.mfa.approvals.pending and self.cancels[0].is_set():
+            if not self.broker.mfa.approvals.pending:
                 break
             await asyncio.sleep(0.02)
         self.assertEqual(self.broker.mfa.approvals.pending, {})
-        self.assertTrue(self.cancels[0].is_set())
+        await self.assert_push_stopped()
         self.ensure.assert_not_called()
 
 

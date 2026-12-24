@@ -72,6 +72,24 @@ class Backend:
         return None
 
     # helpers for per-user loopback back-ends
+    def session_unit(self, user_name: str) -> str:
+        """The system unit of the user's session ([backends.<name>] unit)."""
+        return self.bcfg.unit.format(user=user_name)
+
+    async def unit_alive(self, session: Session) -> bool:
+        """alive() of back-ends with a session unit: the unit is active. A session whose
+        RDP server is gone still counts (ensure() brings that back)."""
+        return await sysutil.unit_active(self.session_unit(session.user))
+
+    async def reusable(self, user: LocalUser, session: Session | None) -> bool:
+        """The recorded session can take a login as it is: its unit is active and its
+        port is listening, owned by the user."""
+        return (
+            session is not None
+            and await sysutil.unit_active(self.session_unit(user.name))
+            and netcheck.listener_uids(session.port) == {user.uid}
+        )
+
     def allocate_port(self) -> int:
         lo, hi = self.cfg.broker.port_range
         taken = self.state.ports_in_use() | {p for p, _ in netcheck.listeners()}

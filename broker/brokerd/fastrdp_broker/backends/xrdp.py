@@ -84,7 +84,11 @@ class XrdpBackend(Backend):
                 f"xrdp listener on port {self.bcfg.port} not owned by uid {expected} (found {sorted(uids)})"
             )
         existing = self.state.get(req.user.name, self.name)
-        if existing and await self.live_sessions(req.user.name):
+        try:
+            live = bool(existing) and bool(await self.live_sessions(req.user.name))
+        except (sysutil.CommandError, OSError) as exc:  # loginctl hangs or is missing
+            raise BackendError(f"xrdp session for {req.user.name}: {exc}") from None
+        if live:
             # xrdp reconnects to the running session; startwm.sh does not run again, so
             # the recorded desktop stays the one that is actually running.
             if existing.desktop != req.desktop.name:
@@ -109,6 +113,9 @@ class XrdpBackend(Backend):
 
     async def logout(self, user: LocalUser) -> None:
         # Only the xrdp sessions; terminate-user would also end SSH and other logins.
-        for sid in await self.live_sessions(user.name):
-            await sysutil.run("loginctl", "terminate-session", sid, check=False)
+        try:
+            for sid in await self.live_sessions(user.name):
+                await sysutil.run("loginctl", "terminate-session", sid, check=False)
+        except (sysutil.CommandError, OSError) as exc:
+            raise BackendError(f"xrdp logout of {user.name}: {exc}") from None
         self.state.drop(user.name, self.name)

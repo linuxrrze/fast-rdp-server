@@ -111,7 +111,7 @@ class SessionTgtTests(_BrokerHarness, unittest.IsolatedAsyncioTestCase):
         self.ensure.assert_not_called()
         # with a password: xrdp (its own PAM stack) and GNOME (broker) go ahead
         pi.trigger_challenge.return_value = "tx"
-        pi.wait_for_push.return_value = True
+        pi.poll_push.return_value = True
         self.assertTrue((await self.nla(password=PW))["ok"])
         self.assertTrue((await self.gnome())["ok"])
 

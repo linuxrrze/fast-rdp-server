@@ -12,17 +12,16 @@ import os
 import pwd
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable
 
-from . import conntype, home, identity, pamauth, tgt, tickets
+from . import conntype, home, identity, pamauth, sysutil, tgt, tickets
 from .backends import BACKENDS, Backend, BackendError, LoginRequest, Target
 from .config import WEB_APPROVAL_MODES, Config
 from .desktopprefs import DesktopPrefs, PrefsError
 from .grace import GraceKey, ReconnectGrace
 from .identity import IdentityError, LocalUser
 from .mfa import ApprovalError, ApprovalEvents, CodeEntry, MfaDenied, SecondFactor, split_otp
-from .protocol import ProtocolError, int_field, peer_uid, read_message, str_field, write_message
+from .protocol import ProtocolError, int_field, peer_pid, peer_uid, read_message, str_field, write_message
 from .state import StateStore
 from .tokens import WEB_TOKEN_PREFIX, TokenStore
 from .ui import CODE_DIGITS, WaitingTexts
@@ -42,6 +41,9 @@ MAX_CODE_LINES = 32
 # A missing [web] gateway_user (fastrdp-webgate installed later) is looked up again at most
 # this often (seconds); until it exists, the webgate's operations are refused.
 WEB_UID_RETRY = 30
+# Records of sessions that ended on their own (logged out inside the desktop) and
+# "connected" entries of a proxy process that is gone are dropped this often (seconds).
+REAP_INTERVAL = 300
 
 
 class Denied(Exception):
@@ -121,15 +123,24 @@ class Broker:
                 cfg.mfa.reconnect_grace, cfg.mfa.mode,
                 " and client address" if cfg.mfa.reconnect_grace_same_address else "; any client address",
             )
+        if cfg.auth.strip_realm and len(cfg.auth.realms) > 1:
+            log.warning("[auth] realms has %d realms (%s) and strip_realm = true: principals with the "
+                        "same name in different realms log in to the same local account (the short "
+                        "name is tried first); use fully qualified SSSD names and strip_realm = false "
+                        "unless the realms share their account names",
+                        len(cfg.auth.realms), ", ".join(cfg.auth.realms))
         self.backends: dict[str, Backend] = {
             name: cls(cfg, self.state, self.tokens) for name, cls in BACKENDS.items()
         }
         self.user_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.proxy_uid = pwd.getpwnam(cfg.broker.proxy_user).pw_uid
         self.active: dict[str, str] = {}  # proxy session id -> user
+        # proxy session id -> pid of the proxy that logged it in: a proxy that crashed or
+        # was restarted never reports the end of its sessions (prune_active)
+        self.active_pids: dict[str, int] = {}
         # Reads of users' home directories run here, never in the event loop and never in
-        # the default executor (PAM checks): a hung NFS mount may block a thread forever.
-        self.home_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fastrdp-home")
+        # the default executor: a hung NFS mount may block a thread forever (home.HomePool).
+        self.home_pool = home.HomePool()
 
     # ------------------------------------------------------------------ web
     def web_gateway_uid(self) -> int | None:
@@ -165,9 +176,8 @@ class Broker:
         timeout = self.cfg.broker.home_read_timeout
         if timeout <= 0:
             return None
-        fut = asyncio.get_running_loop().run_in_executor(self.home_pool, identity.read_desktop_pref, user)
         try:
-            return await asyncio.wait_for(fut, timeout)
+            return await home.call(self.home_pool, user.home, timeout, identity.read_desktop_pref, user)
         except TimeoutError:
             log.warning(
                 "%s: no answer from %s within %.1fs (home on a hung network filesystem?); "
@@ -389,14 +399,14 @@ class Broker:
             name, realm = identity.split_principal(principal)
             if self.cfg.auth.realms and realm not in self.cfg.auth.realms:
                 raise Denied(f"realm {realm} not accepted")
-            user = identity.resolve_principal(name, realm, self.cfg.auth)
-            if secret and identity.names_other_account(rdp_user, user, self.cfg.auth):
+            user = await identity.lookup(identity.resolve_principal, name, realm, self.cfg.auth)
+            if secret and await identity.lookup(identity.names_other_account, rdp_user, user, self.cfg.auth):
                 # A password delegated for somebody else must not reach pam_sss or MFA.
                 log.warning("principal %s: CredSSP user %r is another account; "
                             "delegated password not used", principal, rdp_user)
                 secret = None
             try:
-                await asyncio.to_thread(pamauth.account_ok, self.cfg.auth.pam_service, user.name, rhost)
+                await pamauth.run(pamauth.account_ok, self.cfg.auth.pam_service, user.name, rhost)
             except pamauth.PamError as exc:
                 raise Denied(f"account check failed for {user.name}: {exc}", "not_allowed") from None
             if msg.get("smartcard") is True:
@@ -431,12 +441,12 @@ class Broker:
                 raise Denied("web token presented but [web] is disabled")
             if rhost not in self.cfg.web.allowed_clients:
                 raise Denied(f"web token from unexpected client address {rhost}")
-            user = identity.resolve_login(rdp_user, self.cfg.auth)
+            user = await identity.lookup(identity.resolve_login, rdp_user, self.cfg.auth)
             ok, _ = self.web_tokens.redeem(user.name, secret)
             if not ok:
                 raise Denied(f"invalid or reused web token for {user.name}")
             try:
-                await asyncio.to_thread(pamauth.account_ok, self.cfg.auth.pam_service, user.name, rhost)
+                await pamauth.run(pamauth.account_ok, self.cfg.auth.pam_service, user.name, rhost)
             except pamauth.PamError as exc:
                 raise Denied(f"account check failed for {user.name}: {exc}", "not_allowed") from None
             return user, None, None, "idp"
@@ -446,7 +456,7 @@ class Broker:
                 raise Denied("password logins without NLA are disabled")
             if not secret:
                 raise Denied("no password supplied")
-            user = identity.resolve_login(rdp_user, self.cfg.auth)
+            user = await identity.lookup(identity.resolve_login, rdp_user, self.cfg.auth)
             otp = None
             if self.mfa.wants_otp_in_password and not self.mfa.exempt(user.groups):
                 split = split_otp(secret, self.cfg.mfa)
@@ -457,7 +467,7 @@ class Broker:
                     # Without a grace entry the login fails anyway: refuse before PAM.
                     raise Denied(f"{user.name}: no OTP appended to password", "mfa_failed")
             try:
-                await asyncio.to_thread(
+                await pamauth.run(
                     pamauth.authenticate, self.cfg.auth.pam_service, user.name, secret, rhost
                 )
             except pamauth.PamError as exc:
@@ -503,6 +513,32 @@ class Broker:
         log.debug("%s: KDC evidence %s", user.name, evidence)
         return None
 
+    @staticmethod
+    def check_login_request(msg: dict) -> None:
+        """Every field of a login request that the RDP client sets or influences (user
+        name, password, AlternateShell, desktop size), checked before
+        the first factor: a value the broker does not take is refused with a reply
+        (Denied, reason "denied") and one log line, not after the user passed the second
+        factor and not by closing the connection."""
+        key = ""
+        try:
+            for key in ("method", "user"):
+                str_field(msg, key, required=True)
+            for key in ("password", "client_address", "desktop_hint"):
+                str_field(msg, key)
+            key = "principal"
+            str_field(msg, key, required=msg.get("method") == "nla")
+            for key, lo, hi in (("width", 320, 8192), ("height", 200, 8192)):
+                int_field(msg, key, lo, hi)
+        except ProtocolError as exc:
+            value = msg.get(key)
+            shown = f" ({value})" if isinstance(value, int) and not isinstance(value, bool) else ""
+            limits = {"width": "320..8192", "height": "200..8192", "desktop_hint": "at most 1024 characters",
+                      "user": "1..1024 characters", "password": "at most 1024 characters"}.get(key)
+            client = msg.get("client_address")
+            raise Denied(f"login request from {client if isinstance(client, str) else None!r:.80} refused: "
+                         f"{exc}{shown}" + (f"; accepted: {limits}" if limits else "")) from None
+
     async def login(self, msg: dict, progress: Progress | None = None,
                     ask: AskDesktop | None = None, codes: CodeEntry | None = None) -> dict:
         """`progress`: the module asked for progress messages ("progress": 1) and shows
@@ -513,6 +549,7 @@ class Broker:
         reused. `codes`: the module announced "code_entry": 1, so [mfa] code_or_web can
         read a code on its waiting screen (login_unless_abandoned() fills it)."""
         session_id = str_field(msg, "session_id", required=True, max_len=64)
+        self.check_login_request(msg)
         user, password, otp, mfa_done = await self.first_factor(msg)
         lang = self.waiting.language(int_field(msg, "keyboard_layout", 0, 0xFFFFFFFF)) if progress else ""
         lengths = self.cfg.mfa.otp_lengths
@@ -765,12 +802,13 @@ class Broker:
 
     async def _web_user(self, msg: dict) -> tuple[identity.LocalUser, list[dict]]:
         """User named by fastrdp-webgate (OIDC-authenticated) and the desktops it may use."""
-        user = identity.resolve_login(str_field(msg, "user", required=True), self.cfg.auth)
+        user = await identity.lookup(identity.resolve_login, str_field(msg, "user", required=True),
+                                     self.cfg.auth)
         if not identity.user_allowed(user, self.cfg.auth):
             raise Denied(f"{user.name} is not in an allowed group", "not_allowed")
         self.require_credential(user, None)  # web logins never carry a password
         try:
-            await asyncio.to_thread(pamauth.account_ok, self.cfg.auth.pam_service, user.name, None)
+            await pamauth.run(pamauth.account_ok, self.cfg.auth.pam_service, user.name, None)
         except pamauth.PamError as exc:
             raise Denied(f"account check failed for {user.name}: {exc}", "not_allowed") from None
         desktops = [
@@ -818,18 +856,20 @@ class Broker:
         }
 
     # ------------------------------------------------------------ web approval
-    def mfa_pending(self, msg: dict) -> dict:
+    async def mfa_pending(self, msg: dict) -> dict:
         """fastrdp-webgate lists the user's logins waiting for web approval (mfa.WebApprovals);
         with `auth_time` (its sign-in) each says whether that sign-in is too old to approve it."""
-        user = identity.resolve_login(str_field(msg, "user", required=True), self.cfg.auth)
+        user = await identity.lookup(identity.resolve_login, str_field(msg, "user", required=True),
+                                     self.cfg.auth)
         auth_time = int_field(msg, "auth_time", 0, 2**40)
         return {"ok": True, "user": user.name, "pending": self.mfa.approvals.list(user.name, auth_time)}
 
-    def mfa_decide(self, msg: dict) -> dict:
+    async def mfa_decide(self, msg: dict) -> dict:
         """fastrdp-webgate approves or denies one of them for the user it signed in;
         `auth_time` is that sign-in (ID token), `bound` says the user came with this
         login's id (the waiting screen's QR code). Refusals carry an approval_* reason."""
-        user = identity.resolve_login(str_field(msg, "user", required=True), self.cfg.auth)
+        user = await identity.lookup(identity.resolve_login, str_field(msg, "user", required=True),
+                                     self.cfg.auth)
         request_id = str_field(msg, "id", required=True, max_len=64)
         approve = msg.get("approve")
         auth_time = int_field(msg, "auth_time", 0, 2**40)
@@ -868,12 +908,52 @@ class Broker:
         """Drop records of sessions that no longer exist (e.g. xrdp sessions ended in-session)."""
         for s in list(self.state.sessions.values()):
             backend = self.backends.get(s.backend)
-            if backend is not None and not await backend.alive(s):
-                log.info("%s: %s session gone, dropping its record", s.user, s.backend)
-                self.state.drop(s.user, s.backend)
+            lock = self.user_locks[s.user]
+            if backend is None or lock.locked():
+                continue  # a login of the user starts or reuses the session right now
+            async with lock:
+                if self.state.get(s.user, s.backend) is not s:
+                    continue
+                try:
+                    alive = await backend.alive(s)
+                except Exception as exc:  # noqa: BLE001 - e.g. loginctl/systemctl hangs: keep the record
+                    log.warning("%s: %s session state unknown, record kept: %s", s.user, s.backend,
+                                str(exc) or type(exc).__name__)
+                    continue
+                if not alive:
+                    log.info("%s: %s session gone, dropping its record", s.user, s.backend)
+                    self.state.drop(s.user, s.backend)
+
+    def prune_active(self) -> None:
+        """Forget "connected" sessions of a proxy process that no longer exists (crashed
+        or restarted: it never sent their "end")."""
+        gone = []
+        for sid, pid in self.active_pids.items():
+            try:
+                os.kill(pid, 0)  # signal 0: only asks whether the process exists
+            except ProcessLookupError:
+                gone.append(sid)
+            except OSError:
+                pass  # it exists (EPERM)
+        for sid in gone:
+            self.active.pop(sid, None)
+            del self.active_pids[sid]
+        if gone:
+            log.info("%d session(s) of a proxy process that is gone no longer count as connected", len(gone))
+
+    async def reap_forever(self) -> None:
+        """reap() and prune_active() every REAP_INTERVAL seconds (serve())."""
+        while True:
+            await asyncio.sleep(REAP_INTERVAL)
+            try:
+                self.prune_active()
+                await self.reap()
+            except Exception:  # noqa: BLE001 - the next round tries again
+                log.exception("periodic clean-up of session records failed")
 
     async def status(self) -> dict:
         await self.reap()
+        self.prune_active()
         return {
             "ok": True,
             "sessions": [s.public() for s in self.state.sessions.values()],
@@ -891,7 +971,7 @@ class Broker:
         users, out = [], {}
         for name in names:
             try:
-                users.append(await asyncio.to_thread(identity.resolve, name, None, self.cfg.auth))
+                users.append(await identity.lookup(identity.resolve, name, None, self.cfg.auth))
             except (IdentityError, OSError) as exc:
                 out[name] = {"state": "unknown", "error": f"user lookup: {exc}"}
         out.update(await tickets.query_all(users))
@@ -911,7 +991,7 @@ class Broker:
 
     async def logout(self, msg: dict) -> dict:
         name = str_field(msg, "user", required=True)
-        user = identity.resolve(name, None, self.cfg.auth)
+        user = await identity.lookup(identity.resolve, name, None, self.cfg.auth)
         for backend in self.backends.values():
             if self.state.get(user.name, backend.name):
                 await backend.logout(user)
@@ -929,7 +1009,8 @@ class Broker:
         RDP logins (as web_set_desktop stores it), and what an RDP login without a
         client hint gets now and why. "set" stores a desktop the user may use, "clear"
         removes the stored one."""
-        user = identity.resolve_login(str_field(msg, "user", required=True), self.cfg.auth)
+        user = await identity.lookup(identity.resolve_login, str_field(msg, "user", required=True),
+                                     self.cfg.auth)
         desktop = str_field(msg, "set", max_len=64)
         clear = msg.get("clear", False)
         if not isinstance(clear, bool) or (clear and desktop is not None):
@@ -975,6 +1056,7 @@ class Broker:
 
     async def handle_broker_client(self, reader, writer) -> None:
         uid = peer_uid(writer)
+        pid = peer_pid(writer)
         try:
             while (msg := await read_message(reader)) is not None:
                 op = msg["op"]
@@ -986,6 +1068,7 @@ class Broker:
                             break
                     elif op == "end" and uid == self.proxy_uid:
                         user = self.active.pop(str(msg.get("session_id")), None)
+                        self.active_pids.pop(str(msg.get("session_id")), None)
                         log.info("session end %s user=%s", msg.get("session_id"), user)
                         reply = {"ok": True}
                     elif op == "web_token" and self.from_webgate(uid):
@@ -995,9 +1078,9 @@ class Broker:
                     elif op == "web_set_desktop" and self.from_webgate(uid):
                         reply = await self.web_set_desktop(msg)
                     elif op == "mfa_pending" and self.from_webgate(uid):
-                        reply = self.mfa_pending(msg)
+                        reply = await self.mfa_pending(msg)
                     elif op == "mfa_decide" and self.from_webgate(uid):
-                        reply = self.mfa_decide(msg)
+                        reply = await self.mfa_decide(msg)
                     elif op == "mfa_events" and self.from_webgate(uid):
                         reply = await self.mfa_events(msg)
                     elif op == "status" and uid == 0:
@@ -1025,6 +1108,14 @@ class Broker:
                 except BackendError as exc:
                     log.error("backend error: %s", exc)
                     reply = {"ok": False, "error": "session could not be started", "reason": "backend"}
+                except (sysutil.CommandError, OSError) as exc:
+                    # A command or file the operation needs failed (loginctl or systemctl
+                    # hangs, the state directory is full): a reply, not a closed connection.
+                    log.error("%s failed: %s", op, str(exc) or type(exc).__name__)
+                    reply = {"ok": False, "reason": "backend",
+                             "error": "session could not be started" if op == "login" else "operation failed"}
+                if op == "login" and reply.get("ok") and pid is not None:
+                    self.active_pids[str(msg.get("session_id"))] = pid
                 try:
                     await write_message(writer, reply)
                 except ConnectionError:
@@ -1033,6 +1124,7 @@ class Broker:
                     # and will not report its end.
                     if op == "login" and reply.get("ok"):
                         self.active.pop(str(msg.get("session_id")), None)
+                        self.active_pids.pop(str(msg.get("session_id")), None)
                     log.info("uid %d closed the connection before the %r reply", uid, op)
                     break
         except ProtocolError as exc:
@@ -1083,4 +1175,8 @@ class Broker:
             gid = pwd.getpwnam(self.cfg.broker.proxy_user).pw_gid
         os.chown(self.cfg.broker.socket, -1, gid)
         log.info("listening on %s and %s", self.cfg.broker.socket, self.cfg.broker.token_socket)
-        await asyncio.gather(*(s.serve_forever() for s in servers))
+        reaper = asyncio.ensure_future(self.reap_forever())
+        try:
+            await asyncio.gather(*(s.serve_forever() for s in servers))
+        finally:
+            reaper.cancel()

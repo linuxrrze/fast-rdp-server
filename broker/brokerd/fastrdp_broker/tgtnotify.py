@@ -155,10 +155,7 @@ def tgt_status(klist_out: str) -> TgtStatus | None:
     tgt = tickets.find_tgt(caches[0])
     if tgt is None:
         return None
-    # same rule as tickets.describe()
-    renewable = ("R" in tgt.flags) if tgt.flags else tgt.renew_until is not None
-    if tgt.renew_until is None or tgt.renew_until <= tgt.expires:
-        renewable = False
+    renewable = tickets.tgt_renewable(tgt)  # the rule of tickets.describe()
     deadline = tgt.renew_until if renewable and tgt.renew_until is not None else tgt.expires
     return TgtStatus(caches[0].principal, tgt.expires, renewable, deadline)
 
