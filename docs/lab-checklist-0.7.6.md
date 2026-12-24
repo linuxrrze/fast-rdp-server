@@ -7,10 +7,10 @@ Tick an item when its results are attached; update the backlog row afterwards.
 
 ## 0. Before the round
 
-- [ ] Host on **fast-rdp-server 0.7.15** (0.7.14 ships FreeRDP 3.33.0 with patch 0009, 0.7.13 differs only in tests and docs, 0.7.12 ships FreeRDP 3.32.2, 0.7.11 has `SelfRedirect` on by default,
+- [ ] Host on **fast-rdp-server 0.7.16** (0.7.15 ships FreeRDP 3.34.0 and xrdp 0.10.6.1, 0.7.14 ships FreeRDP 3.33.0 with patch 0009, 0.7.13 differs only in tests and docs, 0.7.12 ships FreeRDP 3.32.2, 0.7.11 has `SelfRedirect` on by default,
       0.7.10 lacks the three A5 mitigations of item H, 0.7.9 also the fill-tiles lab xorgxrdp variant, 0.7.8 also the lab keypress accounts and the first lab xorgxrdp variant,
       0.7.7 the reactivation switch of A5, 0.7.6 also the TLS key log),
-      `fastrdp-freerdp3 3.33.1-2`, `fastrdp-xrdp 0.10.6.1+xorgxrdp0.10.5-2` (`dpkg -l 'fast*'`), deployed with
+      `fastrdp-freerdp3 3.35.0-1`, `fastrdp-xrdp 0.10.7+xorgxrdp0.10.5-1` (`dpkg -l 'fast*'`), deployed with
       `make deploy INVENTORY=…`.
 - [ ] Inventory for the round: `fastrdp_desktop_picker: true`,
       `fastrdp_mfa_mode: code_or_web` with the Keycloak setup of
@@ -51,7 +51,7 @@ Done on 2026-10-26 (0.7.7/0.7.8, mstsc build 26100, Windows 11):
       Not conclusive yet: the xfce desktop of connection 1 was black itself (backlog A10)
       and nothing shows whether mstsc started GFX in connection 1.
 
-Next session (in this order; I and H first, then A and B):
+Next session (in this order; I, J and H first, then A and B):
 
 - [ ] **Before every run:** restart mstsc; `fastrdp_proxy_tls_keylog: true`; on the proxy
       host `sudo tests/lab/a5-collect.sh start <run>` before connection 1 (tcpdump and the
@@ -77,9 +77,9 @@ Next session (in this order; I and H first, then A and B):
       [a5-capture](a5-capture-2026-10-26.md#open-source-projects-2026-10-27)). If
       available, repeat connections 1 and 2 on a fully patched Windows 11 and with the
       Windows App.
-- [ ] **I. FreeRDP 3.33.0 (0.7.13) with mstsc:** the proxy now runs on FreeRDP 3.33.0
-      (13 security fixes, [vendoring.md](vendoring.md)); e2e passes with FreeRDP clients
-      only. mstsc on Windows 11, defaults:
+- [ ] **I. FreeRDP 3.35.0 (0.7.16) with mstsc:** the proxy now runs on FreeRDP 3.35.0
+      (changes since 3.33.0 in [vendoring.md](vendoring.md)); e2e passes with FreeRDP
+      clients only. mstsc on Windows 11, defaults:
       1. A TLS login with the waiting screen (code field or web approval), a Kerberos NLA
          login (with AD: user-to-user, K10) and, if set up, a smart card login: each
          reaches its desktop.
@@ -96,7 +96,20 @@ Next session (in this order; I and H first, then A and B):
          (`loginctl terminate-session`): note mstsc's message and whether it stays open
          (compare item H step 5), and the error code in mstsc's event log.
       5. X in the connection bar during a session: mstsc's own disconnect dialog
-         (Shutdown Request Denied, `patches/freerdp/0008`, refreshed for 3.33.0).
+         (Shutdown Request Denied, `patches/freerdp/0008`, refreshed for 3.35.0).
+      6. Memory (`patches/freerdp/0011`, the client context leak of 3.34.2): `VmRSS` in
+         `/proc/$(systemctl show -p MainPID --value fastrdp-proxy)/status` after the first
+         login and logout, and again after ten more: no steady growth per connection.
+- [ ] **J. xrdp 0.10.7 (0.7.16) with mstsc,** xfce, defaults:
+      1. Login, X, reconnect to the running session, logout. `/etc/xrdp/xrdp.ini` sets
+         `runtime_user` and `runtime_group` (mandatory since 0.10.7); `ps -o user,pid,args
+         -C xrdp` shows the listener as root and the connection's process as `xrdp`.
+      2. Resize (GFX resizing is reworked): resize the mstsc window and switch to full
+         screen and back, if mstsc's dynamic resolution works through the proxy: the
+         desktop follows, no resize loop, no black screen. Note it if nothing resizes.
+      3. A9 and A10 again, before items D, E and G: do the stale rectangles and the black
+         desktop without GFX still occur with 0.10.7? The findings so far are from
+         0.10.6.1.
 - [ ] **H. A5 mitigations** (0.7.11: three; since 0.7.13 two, both on by default;
       [a5-capture](a5-capture-2026-10-26.md#mitigations-in-0711-2026-10-28),
       [auth-matrix.md](auth-matrix.md#mstsc-reconnects-backlog-a5)):
@@ -246,7 +259,7 @@ Next session (in this order; I and H first, then A and B):
          `fastrdp-defaults status` says `changed locally` and `fastrdp-defaults diff`
          shows the difference; if the new build ships a different default for it, apt
          prints `kept … (changed locally)` once.
-- [ ] **Ansible host upgraded to 0.7.13:** `dpkg -l 'fast*'` after the deploy; on a host
+- [ ] **Ansible host upgraded to 0.7.16:** `dpkg -l 'fast*'` after the deploy; on a host
       with `fastrdp_install_method: apt`, `fastrdp-defaults status` reports the
       Ansible-written files as `changed locally` (kept, never replaced).
 - [ ] **A7** (X11 via xrdp): log in to xfce and to the wlroots desktop end to end. `ls -ld
@@ -256,7 +269,7 @@ Next session (in this order; I and H first, then A and B):
       X11 session (no 90 s wait). Log out of xfce, then GNOME starts. The reverse: xfce
       while a GNOME session runs (record the result). Look for
       `xrdp session state unknown:` lines in the broker journal.
-- [ ] **A4** (journal; 0.7.15, `fastrdp-freerdp3 3.33.1-2`): the proxy logs through WLog's
+- [ ] **A4** (journal; since 0.7.15): the proxy logs through WLog's
       journald appender, from upstream since 3.33.1 (patch 0009 dropped), flushed after
       each message since 3.33.1-2 (`patches/freerdp/0010`). CI shows that the appender is
       compiled in (`build-freerdp.sh`) and delivers each line at once to a fake journald
