@@ -123,6 +123,15 @@ check "purge removed the state" test ! -e "$R/var/lib/fastrdp/defaults/fastrdp-s
 check "broker purge" run "$R" fastrdp-broker.postrm purge
 check "broker.toml removed" test ! -e "$R/etc/fastrdp/broker.toml"
 
+# --- the four postrm scripts carry their own copy of the purge steps (fastrdp-defaults
+# may be gone with fastrdp-broker): the copies are the same text
+purge_fn() { sed -n '/^purge_defaults() {$/,/^}$/p' "$1"; }
+for p in fastrdp-proxy-module fastrdp-session fastrdp-server; do
+    check "purge_defaults in $p.postrm is the copy of fastrdp-broker.postrm" \
+        bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(purge_fn "$DEB/$p.postrm")" "$(purge_fn "$DEB/fastrdp-broker.postrm")"
+    check "$p.postrm purges its own package" grep -qx "    purge_defaults $p" "$DEB/$p.postrm"
+done
+
 # --- fastrdp-server: nftables and Kerberos snippets; the sssd one only with sssd
 R4=$T/d
 payload "$R4"

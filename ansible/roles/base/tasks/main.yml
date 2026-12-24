@@ -67,15 +67,25 @@
 
 - name: Front-end TLS certificate (provided)
   ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "/etc/fastrdp/{{ item.dest }}"
+    src: "{{ fastrdp_front_cert_src }}"
+    dest: /etc/fastrdp/front.crt
     owner: root
     group: _fastrdp-proxy
-    mode: "{{ item.mode }}"
-  loop:
-    - {src: "{{ fastrdp_front_cert_src }}", dest: front.crt, mode: "0644"}
-    - {src: "{{ fastrdp_front_key_src }}", dest: front.key, mode: "0640"}
+    mode: "0644"
   when: fastrdp_front_cert_src | length > 0
+  notify: Try-restart fastrdp-proxy
+
+# The private key never in the output: --diff would print the file, -v the result.
+- name: Front-end TLS key (provided)
+  ansible.builtin.copy:
+    src: "{{ fastrdp_front_key_src }}"
+    dest: /etc/fastrdp/front.key
+    owner: root
+    group: _fastrdp-proxy
+    mode: "0640"
+  when: fastrdp_front_cert_src | length > 0
+  no_log: true
+  diff: false
   notify: Try-restart fastrdp-proxy
 
 - name: Front-end TLS certificate (self-signed, lab only)

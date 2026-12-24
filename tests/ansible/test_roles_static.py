@@ -275,6 +275,91 @@ class RolesStatic(unittest.TestCase):
             text = (role / "templates" / quadlet).read_text()
             self.assertIn("TimeoutStartSec=900\n", text.split("[Service]", 1)[1].split("\n[", 1)[0])
 
+    def test_front_key_never_in_the_output(self):
+        # copy shows the file with --diff and the result with -v: the private key gets neither
+        tasks = (ANSIBLE / "roles" / "base" / "tasks" / "main.yml").read_text()
+        blocks = [b for b in tasks.split("\n- name: ") if "fastrdp_front_key_src" in b]
+        self.assertEqual(len(blocks), 1, "one task copies the provided key")
+        self.assertIn("dest: /etc/fastrdp/front.key\n", blocks[0])
+        self.assertIn("\n  no_log: true\n", blocks[0])
+        self.assertIn("\n  diff: false\n", blocks[0])
+        self.assertIn("notify: Try-restart fastrdp-proxy", blocks[0])
+
+    def test_source_builds_keyed_by_a_stamp(self):
+        # "when: <copy> is changed" is true only once: a failed build, or a run that ended
+        # between copy and build, was never repeated. A stamp written after the install is.
+        for role, key, stamp in (
+                ("broker", "fastrdp_pam_build_key", ".installed-{{ fastrdp_pam_build_key }}"),
+                ("freerdp_proxy", "fastrdp_proxy_module_build_key",
+                 "{{ fastrdp_freerdp_prefix }}/.fastrdp-proxy-module-{{ fastrdp_proxy_module_build_key }}")):
+            with self.subTest(role=role):
+                tasks = (ANSIBLE / "roles" / role / "tasks" / "main.yml").read_text()
+                build = tasks.split("- name: Build and install", 1)[1].split("\n    - name:", 1)[0]
+                self.assertRegex(build, r"when: not fastrdp_\w+_stamp\.stat\.exists")
+                self.assertNotRegex(build, r"when: fastrdp_\w+_src is changed")
+                # the stamp is the last step of the build, after the install
+                self.assertLess(build.index("install"), build.index('touch "' + stamp))
+                self.assertIn("set -e\n", build)
+                self.assertIn(stamp + '"\n      register:', tasks.replace("path: \"/usr/local/src/fastrdp/pam_fastrdp_token/", "path: \""))
+                self.assertNotIn("register: fastrdp_pam_src", tasks)
+                self.assertNotIn("register: fastrdp_plugin_src", tasks)
+                defs = tasks + (ANSIBLE / "roles" / role / "defaults" / "main.yml").read_text() \
+                    if (ANSIBLE / "roles" / role / "defaults" / "main.yml").exists() else tasks
+                self.assertRegex(defs, r"(?m)^\s*" + key + r": >-$")
+        # a FreeRDP rebuild replaces the prefix and the module in it
+        proxy = (ANSIBLE / "roles" / "freerdp_proxy" / "tasks" / "main.yml").read_text()
+        self.assertIn("when: not fastrdp_plugin_stamp.stat.exists or fastrdp_freerdp_built is changed", proxy)
+
+    def test_apt_key_follows_the_keyring_package(self):
+        # A downloaded key file is never refreshed (get_url without force), so an extended
+        # expiry or a new signing key would not reach the host: the source is signed by
+        # the key of fastrdp-archive-keyring, which is kept at the latest version.
+        repo = (ANSIBLE / "roles" / "base" / "tasks" / "apt_repo.yml").read_text()
+        self.assertIn("fastrdp_apt_packaged_key: /usr/share/keyrings/fast-rdp-server-archive-keyring.asc", repo)
+        self.assertEqual((REPO / "debian" / "fastrdp-archive-keyring.install").read_text().split(),
+                         ["packaging/apt/fast-rdp-server-archive-keyring.asc", "usr/share/keyrings/"])
+        keyring = repo.split("- name: APT repository - keyring package", 1)[1].split("\n    - name:", 1)[0]
+        self.assertIn("name: fastrdp-archive-keyring\n", keyring)
+        self.assertIn("state: latest\n", keyring)
+        # bootstrap: download, source, lists, then the package, then the packaged key
+        order = ["- name: APT repository - signing key (bootstrap", "- name: APT repository - source\n",
+                 "- name: APT repository - refresh package lists", "- name: APT repository - keyring package",
+                 "- name: APT repository - source signed by the packaged key",
+                 "- name: APT repository - no downloaded key next to the packaged one"]
+        self.assertEqual([repo.index(o) for o in order], sorted(repo.index(o) for o in order))
+        download = repo.split(order[0], 1)[1].split("\n    - name:", 1)[0]
+        self.assertIn("when: fastrdp_apt_bootstrap\n", download)
+        self.assertIn('force: "{{ fastrdp_apt_key_refresh | bool }}"', download)
+        self.assertIn('checksum: "{{ fastrdp_apt_key_checksum | default(omit, true) }}"', download)
+        self.assertRegex((ANSIBLE / "roles" / "base" / "defaults" / "main.yml").read_text(),
+                         r"(?m)^fastrdp_apt_key_refresh: false$")
+        # the keyring package's postinst leaves the role's source alone (same file name)
+        self.assertIn('[ ! -e "$SOURCES" ]', (REPO / "debian" / "fastrdp-archive-keyring.postinst").read_text())
+        self.assertIn("SOURCES=$DPKG_ROOT/etc/apt/sources.list.d/fast-rdp-server.sources",
+                      (REPO / "debian" / "fastrdp-archive-keyring.postinst").read_text())
+        self.assertIn("dest: /etc/apt/sources.list.d/fast-rdp-server.sources", repo)
+
+    def test_generated_secrets_are_complete_or_absent(self):
+        web = (ANSIBLE / "roles" / "web_gateway" / "tasks" / "web.yml").read_text()
+        gen = web.split("- name: Generate secrets once", 1)[1].split("\n- name:", 1)[0]
+        self.assertNotIn("creates:", gen)       # would keep an empty file for good
+        self.assertIn("[ ! -s {{ item.path }} ] || exit 0\n", gen)
+        self.assertLess(gen.index("> {{ item.path }}.tmp"), gen.index("mv {{ item.path }}.tmp {{ item.path }}"))
+        self.assertIn("umask 077", gen)
+
+    def test_join_account_tickets_in_a_private_ccache(self):
+        # kinit as the join account: never into root's default cache, and destroyed
+        # also when a later command fails
+        for name in ("ipa.yml", "ad.yml"):
+            tasks = (ANSIBLE / "roles" / "identity" / "tasks" / name).read_text()
+            blocks = [b for b in tasks.split("\n- name: ") if 'echo "$JOIN_PW" | kinit' in b]
+            self.assertTrue(blocks or name == "ad.yml")
+            for b in blocks:
+                with self.subTest(file=name, task=b.splitlines()[0]):
+                    self.assertRegex(b, r'KRB5CCNAME="FILE:\$dir/cc"|kinit -c "FILE:\$dir/cc"')
+                    self.assertRegex(b, r"trap 'kdestroy -q[^']*rm -rf \"\$dir\"' EXIT")
+                    self.assertLess(b.index("trap "), b.index('echo "$JOIN_PW" | kinit'))
+
 
 if __name__ == "__main__":
     unittest.main()

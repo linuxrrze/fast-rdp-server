@@ -6,13 +6,15 @@
 #   check-build-deps.sh   negative case and version constraints
 #   build-deps-key.sh     Build-Depends parsing, candidate versions (fake apt-cache), drift
 #   prepare-vendored.sh   tree layout, changelog/sources.yml mismatch refused
-#   set-version.sh        changelog entry, version ordering stable < testing < next
-#   upstream-version.sh   tag and main versions, pre-release tags refused
+#   set-version.sh        changelog entry, version ordering stable < testing < next,
+#                         vendored rebuilds (+build<time>) between two changelog revisions
+#   upstream-version.sh   tag and main versions, pre-release tags refused, a tag must
+#                         match debian/changelog and be on the release branch
 #   make-source-archive.sh  contents, SHA256SUMS, reproducible, refuses build products
 set -euo pipefail
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/../lib.sh"
-need dpkg-parsechangelog dpkg curl tar xz sha256sum patch
+need dpkg-parsechangelog dpkg git curl tar xz sha256sum patch
 # hermetic: a tag run's GITHUB_REF_TYPE=tag would turn every main-build case into a tag build
 unset GITHUB_REF_TYPE GITHUB_REF_NAME GITHUB_SHA
 
@@ -190,18 +192,60 @@ done
 for pair in "0.2.0~deb13 0.2.0+git20261019120000.abc1234~deb13" \
             "0.2.0+git20261019120000.abc1234~deb13 0.2.0+git20261019130000.abc1234~deb13" \
             "0.2.0+git20261019120000.abc1234~deb13 0.2.1~deb13" \
-            "$fv-1~deb13 $fv-1" "$fv-1~deb13 $fv-2~deb13"; do
+            "$fv-1~deb13 $fv-1" "$fv-1~deb13 $fv-2~deb13" \
+            "$fv-1~deb13 $fv-1+build20261224053000~deb13" \
+            "$fv-1+build20261224053000~deb13 $fv-1+build20270105060000~deb13" \
+            "$fv-1+build20270105060000~deb13 $fv-2~deb13" \
+            "$fv-1+build20270105060000~deb13 $fv-2+build20261224053000~deb13"; do
     # shellcheck disable=SC2086  # two words
     set -- $pair
     check "version order: $1 < $2" dpkg --compare-versions "$1" lt "$2"
 done
+# a vendored build with its build time (CI, on a cache miss): as the workflow calls it
+expect_exit 0 "set-version: vendored package with a build time" in_dir "$xdir" "$SV" "$xv+xorgxrdp$gv-1" trixie deb13 20261224053000
+check "set-version: +build<time> before the distro suffix" \
+    test "$(cd "$xdir" && dpkg-parsechangelog -S Version)" = "$xv+xorgxrdp$gv-1+build20261224053000~deb13"
+expect_exit 2 "set-version: build must be digits" in_dir "$xdir" "$SV" "$xv+xorgxrdp$gv-1" trixie deb13 2026-12-24
+expect_exit 2 "set-version: empty build refused" in_dir "$xdir" "$SV" "$xv+xorgxrdp$gv-1" trixie deb13 ""
+# the proxy module's dependency range on fastrdp-freerdp3 (debian/rules) holds a rebuild
+check "version order: a rebuild stays inside the proxy module's FreeRDP range" \
+    bash -c 'dpkg --compare-versions "$1-1+build20261224053000~deb13" ge "$1~" &&
+             dpkg --compare-versions "$1-1+build20261224053000~deb13" lt "$1+~"' _ "$fv"
 
 # --- upstream-version.sh
 UV=$C/packaging/ci/upstream-version.sh
-check "upstream-version: tag v1.2.3" test "$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2.3 "$UV")" = 1.2.3
-check "upstream-version: tag v1.2" test "$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2 "$UV")" = 1.2
-expect_exit 2 "upstream-version: pre-release tag refused" env GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2.3-rc1 "$UV"
-expect_exit 2 "upstream-version: non-version tag refused" env GITHUB_REF_TYPE=tag GITHUB_REF_NAME=vnext "$UV"
+# a release: the changelog names 1.2.3, the commit is on the release branch (here "main",
+# CI: origin/main, fetched before); a second commit on a side branch only
+mktagrepo() {  # mktagrepo DIR VERSION -> repository with one commit on main
+    mkdir -p "$1/debian"
+    printf 'fast-rdp-server (%s) unstable; urgency=medium\n\n  * Test.\n\n -- T <t@example.invalid>  Mon, 19 Oct 2026 12:00:00 +0000\n' \
+        "$2" > "$1/debian/changelog"
+    (cd "$1" && git init -q -b main && git add -A &&
+        git -c user.name=t -c user.email=t@t commit -qm release) >/dev/null 2>&1
+}
+tagbuild() {  # tagbuild DIR TAG: upstream-version.sh as a tag build in DIR
+    (cd "$1" && GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$2 FASTRDP_RELEASE_BRANCH=main "$UV")
+}
+mktagrepo "$T/tag123" 1.2.3
+mktagrepo "$T/tag12" 1.2
+check "upstream-version: tag v1.2.3" test "$(tagbuild "$T/tag123" v1.2.3)" = 1.2.3
+check "upstream-version: tag v1.2" test "$(tagbuild "$T/tag12" v1.2)" = 1.2
+expect_exit 2 "upstream-version: pre-release tag refused" tagbuild "$T/tag123" v1.2.3-rc1
+expect_exit 2 "upstream-version: non-version tag refused" tagbuild "$T/tag123" vnext
+expect_exit 2 "upstream-version: tag other than the changelog version refused" tagbuild "$T/tag123" v1.2.4
+output_has "upstream-version: names both versions" 'tag v1\.2\.4 does not match debian/changelog \(1\.2\.3\)'
+(cd "$T/tag123" && git checkout -q -b side && echo x > side.txt && git add -A &&
+    git -c user.name=t -c user.email=t@t commit -qm side) >/dev/null 2>&1
+expect_exit 2 "upstream-version: tag on a commit outside the release branch refused" tagbuild "$T/tag123" v1.2.3
+output_has "upstream-version: says so" 'is not on main'
+(cd "$T/tag123" && git checkout -q main) >/dev/null 2>&1
+check "upstream-version: an older commit of the release branch is fine" bash -c '
+    cd "$1" && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m later &&
+    git checkout -q --detach HEAD~1 &&
+    test "$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2.3 FASTRDP_RELEASE_BRANCH=main "$2")" = 1.2.3' _ "$T/tag123" "$UV"
+expect_exit 2 "upstream-version: release branch not fetched: refused, not skipped" \
+    in_dir "$T/tag123" env GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2.3 "$UV"
+output_has "upstream-version: names the missing ref" 'origin/main: no such ref'
 mkdir -p "$T/uv/debian"
 cp "$REPO/debian/changelog" "$T/uv/debian/"
 base=$(cd "$T/uv" && dpkg-parsechangelog -S Version)
@@ -209,13 +253,11 @@ base=${base%%[+~]*}
 check "upstream-version: main = <changelog>+git<time>.<sha7>" \
     bash -c 'cd "$1" && GITHUB_REF_TYPE=branch GITHUB_SHA=0123456789abcdef "$2" | grep -Eqx "$3\+git[0-9]{14}\.0123456"' \
     _ "$T/uv" "$UV" "${base//./\\.}"
-if command -v git >/dev/null; then
-    (cd "$T/uv" && git init -q && git add -A &&
-        GIT_COMMITTER_DATE=2026-10-19T12:34:56Z git -c user.name=t -c user.email=t@t commit -qm t) >/dev/null 2>&1
-    sha=$(cd "$T/uv" && git rev-parse HEAD)
-    check "upstream-version: commit time in UTC" \
-        test "$(cd "$T/uv" && GITHUB_SHA=$sha "$UV")" = "$base+git20261019123456.${sha:0:7}"
-fi
+(cd "$T/uv" && git init -q && git add -A &&
+    GIT_COMMITTER_DATE=2026-10-19T12:34:56Z git -c user.name=t -c user.email=t@t commit -qm t) >/dev/null 2>&1
+sha=$(cd "$T/uv" && git rev-parse HEAD)
+check "upstream-version: commit time in UTC" \
+    test "$(cd "$T/uv" && GITHUB_SHA=$sha "$UV")" = "$base+git20261019123456.${sha:0:7}"
 
 # --- make-source-archive.sh (prepared + set-version tree, before the build)
 MS=$C/packaging/ci/make-source-archive.sh

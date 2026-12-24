@@ -51,7 +51,9 @@ README with the full reasoning, evidence and the condition for dropping it.
 Three consumers use exactly these files, so the patch set cannot diverge:
 - the Ansible `build` path (roles `freerdp_proxy`, `xrdp`);
 - the packages `fastrdp-freerdp3` and `fastrdp-xrdp` ([packaging.md](packaging.md));
-- CI, whose cache keys cover the same inputs.
+- CI, whose cache keys cover the same inputs. The package version is the changelog
+  version plus the build time (`3.35.0-1+build<UTC time>~deb13`), so a rebuild of an
+  unchanged changelog version is a newer package ([packaging.md](packaging.md#versions)).
 
 `packaging/ci/check-build-deps.sh` (part of `make lint`) checks that the packages'
 Build-Depends cover each script's `--deps`.

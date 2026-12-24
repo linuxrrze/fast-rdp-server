@@ -36,13 +36,20 @@
   when: fastrdp_install_method == 'apt'
   notify: Restart fastrdp-webgate
 
+# Through a temporary file: the secret exists complete or not at all. No "creates": it
+# would keep an empty file (a failed openssl after the redirection) for good.
 - name: Generate secrets once (cookie signing key, Guacamole JSON key)
   ansible.builtin.shell:
     cmd: |
       set -e
       umask 077
-      [ -s {{ item.path }} ] || openssl rand -hex {{ item.bytes }} > {{ item.path }}
-    creates: "{{ item.path }}"
+      [ ! -s {{ item.path }} ] || exit 0
+      openssl rand -hex {{ item.bytes }} > {{ item.path }}.tmp
+      [ -s {{ item.path }}.tmp ]
+      mv {{ item.path }}.tmp {{ item.path }}
+      echo generated
+  register: fastrdp_web_secret
+  changed_when: "'generated' in fastrdp_web_secret.stdout"
   loop:
     - {path: /etc/fastrdp/webgate-cookie.secret, bytes: 32}
     - {path: /etc/fastrdp/guacamole-json.key, bytes: 16}

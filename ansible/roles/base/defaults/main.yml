@@ -12,8 +12,15 @@ fastrdp_apt_channel: stable
 # One suite per distro release (binaries are built per release): resolute-stable, trixie-testing, ...
 fastrdp_apt_suite: "{{ ansible_facts.distribution_release }}-{{ fastrdp_apt_channel }}"
 fastrdp_apt_key_url: "{{ fastrdp_apt_repo_url }}/fast-rdp-server-archive-keyring.asc"
-# Pin the key file, e.g. "sha256:<hex>" (recommended; "" = trust the HTTPS download)
+# The key is downloaded once, for the first `apt update` of a host; from then on it comes
+# from the repository's fastrdp-archive-keyring package, which the role keeps at the
+# latest version (key changes arrive as updates). Pin the downloaded file, e.g.
+# "sha256:<hex>" (recommended; "" = trust the HTTPS download)
 fastrdp_apt_key_checksum: ""
+# true (e.g. -e fastrdp_apt_key_refresh=true, one run): download the key again and use it
+# until the keyring package is up to date. For a host that missed a key update: apt
+# rejects the repository (EXPKEYSIG, NO_PUBKEY) and cannot fetch the new keyring package.
+fastrdp_apt_key_refresh: false
 # present | latest (latest also upgrades the fastrdp packages on every run)
 fastrdp_apt_package_state: present
 

@@ -56,7 +56,15 @@
         src: "{{ playbook_dir }}/../broker/proxy-module/"
         dest: /usr/local/src/fastrdp/proxy-module/
         mode: u=rwX,g=rX,o=rX
-      register: fastrdp_plugin_src
+
+    # A stamp per module source, written after a successful install: a build that failed,
+    # or a run that ended before it, is built by the next run ("the copy changed" is true
+    # only once). In the FreeRDP prefix, next to the module: a FreeRDP rebuild replaces
+    # the prefix, and with it the module and its stamp.
+    - name: Already built this proxy module?
+      ansible.builtin.stat:
+        path: "{{ fastrdp_freerdp_prefix }}/.fastrdp-proxy-module-{{ fastrdp_proxy_module_build_key }}"
+      register: fastrdp_plugin_stamp
 
     - name: Build and install the fastrdp proxy module against {{ fastrdp_freerdp_prefix }}  # noqa: no-handler - the proxy refuses to start without it
       ansible.builtin.shell:
@@ -66,10 +74,12 @@
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j"$(nproc)"
           cmake --install build
+          rm -f "{{ fastrdp_freerdp_prefix }}"/.fastrdp-proxy-module-*
+          touch "{{ fastrdp_freerdp_prefix }}/.fastrdp-proxy-module-{{ fastrdp_proxy_module_build_key }}"
         chdir: /usr/local/src/fastrdp/proxy-module
       environment:
         PKG_CONFIG_PATH: "{{ fastrdp_freerdp_prefix }}/lib/pkgconfig"
-      when: fastrdp_plugin_src is changed or fastrdp_freerdp_built is changed
+      when: not fastrdp_plugin_stamp.stat.exists or fastrdp_freerdp_built is changed
       changed_when: true
       notify: Restart fastrdp-proxy
 

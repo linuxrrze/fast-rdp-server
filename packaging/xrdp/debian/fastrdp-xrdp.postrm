@@ -3,11 +3,31 @@
 # SPDX-FileCopyrightText: 2026 Marcel Ritter <marcel@linux-ng.de>
 set -e
 
+# The distribution's xrdp or xorgxrdp may have taken this package's place (Conflicts) and
+# use /etc/xrdp now: with one of them installed nothing is removed, and never a file
+# that another package owns (dpkg-query honours DPKG_ROOT).
+other_xrdp() {
+    for p in xrdp xorgxrdp; do
+        case $(dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null) in
+            ''|?[nc]*) ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 if [ "$1" = purge ]; then
-    rm -f "$DPKG_ROOT/etc/xrdp/cert.pem" "$DPKG_ROOT/etc/xrdp/key.pem" "$DPKG_ROOT/etc/xrdp/rsakeys.ini"
-    # Site configuration created by postinst (or by fastrdp); see fastrdp-xrdp.postinst.
-    rm -f "$DPKG_ROOT/etc/xrdp/xrdp.ini" "$DPKG_ROOT/etc/xrdp/sesman.ini" "$DPKG_ROOT/etc/xrdp/gfx.toml" \
-        "$DPKG_ROOT/etc/xrdp/startwm.sh" "$DPKG_ROOT/etc/X11/xrdp/xorg.conf" "$DPKG_ROOT/etc/pam.d/xrdp-sesman"
+    if other_xrdp; then
+        echo "fastrdp-xrdp: xrdp/xorgxrdp of another package is installed: /etc/xrdp is kept"
+    else
+        # Host secrets and the site configuration created by postinst (or by fastrdp); see
+        # fastrdp-xrdp.postinst.
+        for f in /etc/xrdp/cert.pem /etc/xrdp/key.pem /etc/xrdp/rsakeys.ini \
+            /etc/xrdp/xrdp.ini /etc/xrdp/sesman.ini /etc/xrdp/gfx.toml \
+            /etc/xrdp/startwm.sh /etc/X11/xrdp/xorg.conf /etc/pam.d/xrdp-sesman; do
+            dpkg-query -S "$f" >/dev/null 2>&1 || rm -f "$DPKG_ROOT$f"
+        done
+    fi
 fi
 
 #DEBHELPER#

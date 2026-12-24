@@ -25,11 +25,13 @@
     executable: /bin/bash
     cmd: |
       set -eo pipefail
+      dir=$(mktemp -d)
+      export KRB5CCNAME="FILE:$dir/cc"
+      trap 'kdestroy -q 2>/dev/null; rm -rf "$dir"' EXIT
       echo "$JOIN_PW" | kinit "{{ fastrdp_join_user }}" >/dev/null
       ipa service-show "TERMSRV/{{ fastrdp_fqdn }}" >/dev/null 2>&1 || ipa service-add "TERMSRV/{{ fastrdp_fqdn }}"
       ipa-getkeytab -p "TERMSRV/{{ fastrdp_fqdn }}" -k /etc/fastrdp/termsrv.keytab \
         -e "{{ fastrdp_termsrv_enctypes | join(',') }}"
-      kdestroy
     creates: /etc/fastrdp/termsrv.keytab
   environment:
     JOIN_PW: "{{ fastrdp_join_password }}"

@@ -9,6 +9,10 @@ fastrdp_freerdp_build_packages: >-
 # Rebuild when the source entry, the patches or the build scripts change.
 fastrdp_freerdp_build_key: "{{ lookup('ansible.builtin.pipe', playbook_dir ~ '/../third_party/build-key.sh freerdp') }}"
 fastrdp_proxy_build_packages: [build-essential, cmake, pkgconf, libcjson-dev]
+# Rebuild the proxy module when a file of broker/proxy-module changes.
+fastrdp_proxy_module_build_key: >-
+  {{ lookup('ansible.builtin.pipe', 'cd ' ~ (playbook_dir ~ '/../broker/proxy-module') | quote
+     ~ ' && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16') }}
 # Minimum FreeRDP version: 3.32 adds [Target] CertificatePolicy used below.
 fastrdp_proxy_min_version: "3.32.0"
 # fastrdp_proxy_broker_timeout (proxy.ini [FastRDP] Timeout): role common

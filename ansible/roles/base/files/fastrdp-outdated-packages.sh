@@ -8,7 +8,8 @@
 # Prints "own|vendored PACKAGE INSTALLED REQUIRED" for each installed (ii) package that is
 # older; nothing if none is. Own packages: release number only (0.5.0~ubuntu26.04 and
 # 0.5.0+git... are 0.5.0) against ROLES_VERSION. Vendored packages: full Debian version
-# without the ~deb13 / ~ubuntu26.04 distro suffix, compared by dpkg. Exit 2: bad arguments.
+# without the ~deb13 / ~ubuntu26.04 distro suffix, compared by dpkg (a CI build's
+# +build<time> stays: it sorts above the plain revision). Exit 2: bad arguments.
 set -euo pipefail
 
 die() { echo "fastrdp-outdated-packages.sh: $*" >&2; exit 2; }

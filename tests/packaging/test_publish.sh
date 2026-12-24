@@ -4,8 +4,10 @@
 # SPDX-FileCopyrightText: 2026 Marcel Ritter <marcel@linux-ng.de>
 # packaging/apt/publish.sh with a throwaway signing key and dummy packages, as CI
 # runs it: stable publish, testing publish (stable carried over, shared pool files),
-# next stable (stale sources/ pruned), refusals, then `apt-get update` against the
-# tree through a file: source with Signed-By (and a wrong key is rejected).
+# next stable (stale sources/ pruned), refusals, an old tree that was tampered with
+# (package, Packages, signature, path, suite) or signed with the previous key (rotation),
+# vendored rebuilds, then `apt-get update` against the tree through a file: source with
+# Signed-By (and a wrong key is rejected).
 #
 # Needs reprepro, gpg, gpgv, dpkg-deb, apt-get. No root.
 set -euo pipefail
@@ -27,13 +29,19 @@ KEY=$(genkey 'fastrdp test repository <test@example.invalid>' test-pass)
 OTHER=$(genkey 'someone else <other@example.invalid>' other-pass)
 export APT_SIGNING_KEY_ID=$KEY APT_SIGNING_KEY_PASSPHRASE=test-pass APT_REPO_URL=https://example.invalid/repo
 
-mkdeb() {  # mkdeb OUTDIR NAME VERSION ARCH
+mkdeb() {  # mkdeb OUTDIR NAME VERSION ARCH [rebuild]
+    # One build per name and version, as in CI (one cache hit, or one run's artifact):
+    # every set gets the identical file. "rebuild": another build under the same name.
     local d=$T/build/$2_$3_$4
-    mkdir -p "$d/DEBIAN" "$d/usr/share/doc/$2" "$1"
-    echo "$2 $3" > "$d/usr/share/doc/$2/marker"
-    printf 'Package: %s\nVersion: %s\nArchitecture: %s\nSection: net\nPriority: optional\nMaintainer: Test <test@example.invalid>\nDescription: test package\n' \
-        "$2" "$3" "$4" > "$d/DEBIAN/control"
-    dpkg-deb --root-owner-group -Zxz --build "$d" "$1/$2_$3_$4.deb" >/dev/null
+    mkdir -p "$1"
+    if [ ! -f "$d.deb" ] || [ "${5:-}" = rebuild ]; then
+        mkdir -p "$d/DEBIAN" "$d/usr/share/doc/$2"
+        echo "$2 $3 ${5:-}" > "$d/usr/share/doc/$2/marker"
+        printf 'Package: %s\nVersion: %s\nArchitecture: %s\nSection: net\nPriority: optional\nMaintainer: Test <test@example.invalid>\nDescription: test package\n' \
+            "$2" "$3" "$4" > "$d/DEBIAN/control"
+        dpkg-deb --root-owner-group -Zxz --build "$d" "$d.deb" >/dev/null
+    fi
+    cp "$d.deb" "$1/$2_$3_$4.deb"
 }
 mkkeyring() {  # mkkeyring OUTDIR VERSION KEY: fastrdp-archive-keyring with KEY
     local d=$T/build/keyring_$2_$3
@@ -52,10 +60,7 @@ mkset() {  # mkset DIR FASTRDP_VERSION FREERDP_VERSION [nosource-for-xrdp]
         mkdeb "$1/$cn" fastrdp-freerdp3 "$3~$sfx" amd64
         mkdeb "$1/$cn" fastrdp-freerdp3-dbgsym "$3~$sfx" amd64
         # an unchanged vendored build: the identical file in every set (CI cache hit)
-        mkdir -p "$T/xrdp/$cn"
-        [ -f "$T/xrdp/$cn/fastrdp-xrdp_0.10.6.1+xorgxrdp0.10.5-1~${sfx}_amd64.deb" ] ||
-            mkdeb "$T/xrdp/$cn" fastrdp-xrdp "0.10.6.1+xorgxrdp0.10.5-1~$sfx" amd64
-        cp "$T/xrdp/$cn"/*.deb "$1/$cn/"
+        mkdeb "$1/$cn" fastrdp-xrdp "0.10.6.1+xorgxrdp0.10.5-1~$sfx" amd64
         mkdir -p "$1/$cn/source/fastrdp-freerdp3_$3~$sfx" "$1/$cn/source/fastrdp-xrdp_0.10.6.1+xorgxrdp0.10.5-1~$sfx"
         echo src > "$1/$cn/source/fastrdp-freerdp3_$3~$sfx/SHA256SUMS"
         echo src > "$1/$cn/source/fastrdp-xrdp_0.10.6.1+xorgxrdp0.10.5-1~$sfx/SHA256SUMS"
@@ -170,7 +175,120 @@ output_has "refusal names the keyring package" "fastrdp-archive-keyring_0.2.0~de
 expect_exit nonzero "refused: no signing key id" env -u APT_SIGNING_KEY_ID "$PUB" stable "$T/debs1" "$T/old4" "$T/site5"
 expect_exit nonzero "refused: wrong passphrase" env APT_SIGNING_KEY_PASSPHRASE=wrong "$PUB" stable "$T/debs1" "$T/old4" "$T/site5"
 
-# --- 5. apt-get update against the published tree (file: source, Signed-By)
+# --- 5. the old tree is verified before it is carried over and signed again
+# Each case: a copy of the tree after step 2, changed in the stable suites, then the
+# testing publish of step 2 again. Nothing may be signed.
+resign() {  # resign SITE SUITE KEY PASSPHRASE: Release from the current Packages, signed with KEY
+    local d=$1/dists/$2 f
+    f=$d/main/binary-amd64/Packages
+    {
+        sed -n '/^SHA256:/q; p' "$d/Release"
+        echo "SHA256:"
+        printf ' %s %s main/binary-amd64/Packages\n' "$(sha256sum < "$f" | cut -d' ' -f1)" "$(stat -c %s "$f")"
+    } > "$d/Release.new"
+    mv "$d/Release.new" "$d/Release"
+    gpg --batch --yes --pinentry-mode loopback --passphrase "$4" --local-user "$3" --digest-algo SHA512 \
+        --clearsign --output "$d/InRelease" "$d/Release" 2>/dev/null
+}
+tampered() {  # tampered NAME DESC MESSAGE: publish against $T/old-NAME must be refused with MESSAGE
+    expect_exit 1 "old tree: $2 refused" "$PUB" testing "$T/debs2" "$T/old-$1" "$T/site-$1"
+    output_has "old tree: $2 named" "$3"
+    check "old tree: $2: nothing signed" bash -c '! find "$1" -name InRelease -o -name Release.gpg | grep -q .' _ "$T/site-$1"
+}
+BROKER=pool/main/f/fastrdp-broker/fastrdp-broker_0.2.0~deb13_all.deb
+check "old tree: the package the cases change is in the stable suite" \
+    grep -qx "Filename: $BROKER" "$S2/dists/trixie-stable/main/binary-amd64/Packages"
+
+cp -a "$S2" "$T/old-deb"
+mkdeb "$T/evil" fastrdp-broker 0.2.0~deb13 all rebuild
+cp "$T/evil/fastrdp-broker_0.2.0~deb13_all.deb" "$T/old-deb/$BROKER"
+tampered deb "a replaced package" "trixie-stable: $BROKER does not have the SHA256 of Packages"
+
+# ... and Packages adjusted to it: the signed Release no longer matches
+cp -a "$T/old-deb" "$T/old-packages"
+sed -i "s/^SHA256: $(sha256sum < "$S2/$BROKER" | cut -d' ' -f1)\$/SHA256: $(sha256sum < "$T/old-packages/$BROKER" | cut -d' ' -f1)/" \
+    "$T/old-packages/dists/trixie-stable/main/binary-amd64/Packages"
+tampered packages "a changed Packages file" "trixie-stable: Packages does not have the SHA256 of the signed Release"
+
+# ... and Release adjusted and signed again, with a key that is not the signing key
+cp -a "$T/old-packages" "$T/old-otherkey"
+resign "$T/old-otherkey" trixie-stable "$OTHER" other-pass
+tampered otherkey "a suite signed with another key" "trixie-stable: InRelease is not signed by the signing key"
+
+cp -a "$S2" "$T/old-unsigned"
+sed -i '/^-----BEGIN PGP SIGNATURE-----$/,$d' "$T/old-unsigned/dists/resolute-stable/InRelease"
+tampered unsigned "an InRelease without signature" "resolute-stable: InRelease is not signed by the signing key"
+
+cp -a "$S2" "$T/old-noinrelease"
+rm "$T/old-noinrelease/dists/trixie-stable/InRelease"
+tampered noinrelease "a suite without InRelease" "trixie-stable: no InRelease"
+
+# a validly signed suite under another suite's name
+cp -a "$S2" "$T/old-swap"
+rm -rf "$T/old-swap/dists/trixie-stable"
+cp -a "$T/old-swap/dists/trixie-testing" "$T/old-swap/dists/trixie-stable"
+tampered swap "another suite's signed tree" "trixie-stable: the signed Release is for another suite"
+
+# file names are only taken below pool/, even from a Packages file the signing key signed
+n=path0
+for bad in "../outside.deb" "pool/../../outside.deb" "/etc/passwd"; do
+    n=path$((${n#path} + 1))
+    cp -a "$S2" "$T/old-$n"
+    cp "$S2/$BROKER" "$T/outside.deb"
+    sed -i "s|^Filename: $BROKER\$|Filename: $bad|" "$T/old-$n/dists/trixie-stable/main/binary-amd64/Packages"
+    resign "$T/old-$n" trixie-stable "$KEY" test-pass
+    tampered "$n" "a package path outside pool/ ($bad)" "trixie-stable: package file $bad is not"
+done
+
+cp -a "$S2" "$T/old-nohash"
+sed -i '/^SHA256: /d' "$T/old-nohash/dists/trixie-stable/main/binary-amd64/Packages"
+resign "$T/old-nohash" trixie-stable "$KEY" test-pass
+tampered nohash "a Packages file without SHA256 fields" "trixie-stable: pool/.* does not have the SHA256 of Packages"
+
+# Signing-key rotation: the old tree is signed with the previous key, named in
+# APT_PREVIOUS_KEYS (armored or binary); without it the publish is refused.
+cp -a "$S2" "$T/old-rotation"
+for cn in resolute-stable trixie-stable resolute-testing trixie-testing; do
+    resign "$T/old-rotation" $cn "$OTHER" other-pass
+done
+gpg --armor --export "$OTHER" > "$T/previous.asc"
+gpg --export "$OTHER" > "$T/previous.gpg"
+tampered rotation "a tree signed with the previous key, without APT_PREVIOUS_KEYS" "InRelease is not signed by the signing key \(key rotation: APT_PREVIOUS_KEYS\)"
+expect_exit 0 "rotation: previous key in APT_PREVIOUS_KEYS (armored)" \
+    env APT_PREVIOUS_KEYS="$T/previous.asc" "$PUB" testing "$T/debs2" "$T/old-rotation" "$T/site-rot1"
+check "rotation: stable carried over" test "$(pkgs "$T/site-rot1" trixie-stable)" = "$(pkgs "$S2" trixie-stable)"
+check "rotation: every suite signed with the signing key again" verify_sigs "$T/site-rot1"
+check "rotation: only the signing key is published" \
+    test "$(gpg --show-keys --with-colons "$T/site-rot1/fast-rdp-server-archive-keyring.asc" | grep -c '^pub:')" = 1
+expect_exit 0 "rotation: previous key in APT_PREVIOUS_KEYS (binary)" \
+    env APT_PREVIOUS_KEYS="$T/previous.gpg" "$PUB" testing "$T/debs2" "$T/old-rotation" "$T/site-rot2"
+expect_exit 1 "rotation: a missing APT_PREVIOUS_KEYS file is an error" \
+    env APT_PREVIOUS_KEYS="$T/nothing.asc" "$PUB" testing "$T/debs2" "$S2" "$T/site-rot3"
+# the previous key does not make the tampered trees acceptable
+expect_exit 1 "rotation: a replaced package is still refused" \
+    env APT_PREVIOUS_KEYS="$T/previous.asc" "$PUB" testing "$T/debs2" "$T/old-deb" "$T/site-rot4"
+
+# --- 6. vendored rebuilds (docs/packaging.md "Versions")
+# Another build under the name and version the other channel has published: refused.
+cp -a "$T/debs3" "$T/debs7"
+mkdeb "$T/debs7/trixie" fastrdp-freerdp3 3.32.3-1~deb13 amd64 rebuild
+expect_exit 1 "rebuild: same name and version, other content refused" "$PUB" stable "$T/debs7" "$S2" "$T/site7"
+output_has "rebuild: names the file" "trixie-testing: pool/main/f/fastrdp-freerdp3/fastrdp-freerdp3_3.32.3-1~deb13_amd64.deb of the new build differs"
+check "rebuild: nothing signed" bash -c '! find "$1" -name InRelease | grep -q .' _ "$T/site7"
+# With its build time (set-version.sh <build>) the rebuild is a newer version next to the
+# earlier build, each with its source.
+mkset "$T/debs8" 0.3.0 3.32.3-1+build20270105060000
+expect_exit 0 "rebuild: +build<time> version published next to the earlier build" "$PUB" stable "$T/debs8" "$S2" "$T/site8"
+check "rebuild: stable has the rebuild, testing the earlier build" \
+    bash -c 'grep -qx "fastrdp-freerdp3 3.32.3-1+build20270105060000~deb13" <<<"$1" && grep -qx "fastrdp-freerdp3 3.32.3-1~deb13" <<<"$2"' \
+    _ "$(pkgs "$T/site8" trixie-stable)" "$(pkgs "$T/site8" trixie-testing)"
+check "rebuild: sources of both builds" \
+    test -d "$T/site8/sources/fastrdp-freerdp3_3.32.3-1+build20270105060000~deb13" -a -d "$T/site8/sources/fastrdp-freerdp3_3.32.3-1~deb13"
+check "rebuild: pool files match Packages" verify_pool "$T/site8"
+check "rebuild: apt sorts the rebuild above the earlier build" \
+    dpkg --compare-versions "3.32.3-1+build20270105060000~deb13" gt "3.32.3-1~deb13"
+
+# --- 7. apt-get update against the published tree (file: source, Signed-By)
 aptconf() {  # aptconf NAME KEYFILE -> private apt configuration using only KEYFILE
     local a=$T/apt-$1
     mkdir -p "$a/state/lists/partial" "$a/cache/archives/partial" "$a/sources" "$a/parts" "$a/trusted" "$a/prefs"

@@ -4,7 +4,8 @@
 # ansible/roles/base/files/fastrdp-outdated-packages.sh (role base, apt_repo.yml) with a
 # fake dpkg-query (installed packages from $T/installed) and the real dpkg for the
 # comparisons: own packages by release number (distro and +git suffixes ignored), vendored
-# packages by Debian revision without the ~<distro> suffix, only installed (ii) packages,
+# packages by Debian revision without the ~<distro> suffix (with or without the build
+# time of a CI build, +build<time>), only installed (ii) packages,
 # bad arguments and a failing dpkg-query refused (exit 2).
 #
 # Needs dpkg. No root.
@@ -57,6 +58,17 @@ fastrdp-xrdp 0.10.6.1+xorgxrdp0.10.5-3~ubuntu26.04 ii
 EOF
 check "nothing older" run
 if [ -s "$T_OUT" ]; then fail "no output when nothing is older"; else ok "no output when nothing is older"; fi
+
+# vendored packages carry their build time (+build<UTC time>, packaging/ci/set-version.sh):
+# a build or rebuild of the required revision is not older, one of an earlier revision is
+cat > "$T/installed" <<'EOF'
+fastrdp-freerdp3 3.32.2-3+build20261224053000~deb13 ii
+fastrdp-xrdp 0.10.6.1+xorgxrdp0.10.5-1+build20270105060000~ubuntu26.04 ii
+EOF
+check "vendored builds with a build time" run
+output_lacks "build of the required revision: not older" 'fastrdp-freerdp3'
+output_has "build of an earlier revision: older" \
+    '^vendored fastrdp-xrdp 0\.10\.6\.1\+xorgxrdp0\.10\.5-1\+build20270105060000~ubuntu26\.04 0\.10\.6\.1\+xorgxrdp0\.10\.5-2$'
 
 # a +git build of the previous release is older; removed (rc) and half-installed packages are ignored
 cat > "$T/installed" <<'EOF'

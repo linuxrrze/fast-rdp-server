@@ -110,4 +110,42 @@ check "xrdp.ini still there after remove" test -f "$R/etc/xrdp/xrdp.ini"
 check "postrm purge" env DPKG_ROOT="$R" sh "$P/fastrdp-xrdp.postrm" purge
 for f in $SITE; do check "$f: removed on purge" test ! -e "$R$f"; done
 # (that the installed package has no such conffiles: tests/packaging/check-installed.sh)
+
+# --- 6. purge after the distribution's xrdp took over /etc/xrdp (Conflicts/Replaces):
+# its files stay. Fake dpkg-query: package states from $T/dpkg-status ("NAME ABBREV"),
+# owned files from $T/dpkg-owned.
+cat > "$T/bin/dpkg-query" <<'EOF'
+#!/bin/sh
+case $1 in
+    -W) for a; do p=$a; done
+        st=$(sed -n "s/^$p //p" "$T/dpkg-status")
+        [ -n "$st" ] || { echo "dpkg-query: no packages found matching $p" >&2; exit 1; }
+        printf '%s' "$st" ;;
+    -S) grep -qxF "$2" "$T/dpkg-owned" || { echo "dpkg-query: no path found matching pattern $2" >&2; exit 1; }
+        echo "other: $2" ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$T/bin/dpkg-query"
+export T
+ALL="$SITE /etc/xrdp/cert.pem /etc/xrdp/key.pem /etc/xrdp/rsakeys.ini"
+fill() { local f; for f in $ALL; do mkdir -p "$R$(dirname "$f")"; echo x > "$R$f"; done; }
+fill
+echo "xrdp ii " > "$T/dpkg-status"
+: > "$T/dpkg-owned"
+check "postrm purge with the distribution's xrdp installed" env DPKG_ROOT="$R" sh "$P/fastrdp-xrdp.postrm" purge
+output_has "says that /etc/xrdp is kept" "/etc/xrdp is kept"
+for f in $ALL; do check "$f: kept for the installed xrdp" test -f "$R$f"; done
+echo "xorgxrdp iU " > "$T/dpkg-status"
+check "postrm purge with only xorgxrdp unpacked" env DPKG_ROOT="$R" sh "$P/fastrdp-xrdp.postrm" purge
+check "kept then too" test -f "$R/etc/xrdp/xrdp.ini" -a -f "$R/etc/xrdp/key.pem"
+# xrdp removed but not purged (rc): its conffiles are still its own, the rest goes
+printf 'xrdp rc \nxorgxrdp un \n' > "$T/dpkg-status"
+printf '/etc/xrdp/xrdp.ini\n/etc/pam.d/xrdp-sesman\n' > "$T/dpkg-owned"
+check "postrm purge with files another package owns" env DPKG_ROOT="$R" sh "$P/fastrdp-xrdp.postrm" purge
+check "owned files kept" test -f "$R/etc/xrdp/xrdp.ini" -a -f "$R/etc/pam.d/xrdp-sesman"
+for f in $ALL; do
+    case $f in /etc/xrdp/xrdp.ini|/etc/pam.d/xrdp-sesman) continue ;; esac
+    check "$f: removed (nobody's)" test ! -e "$R$f"
+done
 finish

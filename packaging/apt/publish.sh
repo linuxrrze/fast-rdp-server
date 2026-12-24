@@ -11,14 +11,27 @@
 #             source of the vendored packages in <debs-dir>/<distro>/source/<pkg>_<ver>/
 #             (packaging/ci/make-source-archive.sh)
 #   old-site  previously published tree (gh-pages checkout; may be empty or missing).
-#             The other channel is carried over from it unchanged.
+#             The other channel is carried over from it unchanged, after it has been
+#             verified (below).
 #   new-site  output directory (recreated)
 #
 # The repository is rebuilt from scratch on every run, so no reprepro database has
 # to be kept anywhere: each suite holds the latest build of its channel.
 #
+# The old tree is not trusted: whoever can push to gh-pages could have changed it, and
+# carrying it over signs it again. A suite is carried over only if its InRelease is
+# signed by the signing key, the signed Release names the suite and the SHA256 of its
+# Packages file, and every package is below pool/ with the SHA256 that Packages gives.
+# Anything else stops the publish before anything is signed. A suite that the old tree
+# does not have at all (first publish) is empty. (An old tree put back as a whole, with
+# its signatures, passes: this cannot tell an earlier publish from the latest one.)
+#
 # Environment:
 #   APT_SIGNING_KEY_ID          key (fingerprint) to sign Release files with (required)
+#   APT_PREVIOUS_KEYS           file with OpenPGP public key(s), armored or binary, that
+#                               may have signed the old tree as well. Only for a signing
+#                               key rotation: the tree was signed with the previous key
+#                               (docs/packaging.md "Signing key and secrets").
 #   APT_SIGNING_KEY_PASSPHRASE  passphrase of that key (optional)
 #   GNUPGHOME                   keyring holding the secret key (gpg default otherwise)
 #   APT_REPO_URL                public URL, only used in the generated index.html
@@ -41,6 +54,63 @@ find "$out" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 
 rr() { reprepro --basedir "$work" --outdir "$out" --silent "$@"; }
 
+# The keys the old tree may be signed with: the signing key, and during a key rotation
+# the previous one(s).
+gpg --batch --export "$APT_SIGNING_KEY_ID" > "$work/trusted.gpg"
+[ -s "$work/trusted.gpg" ] || { echo "no public key for $APT_SIGNING_KEY_ID" >&2; exit 1; }
+if [ -n "${APT_PREVIOUS_KEYS:-}" ]; then
+    [ -s "$APT_PREVIOUS_KEYS" ] || { echo "APT_PREVIOUS_KEYS: $APT_PREVIOUS_KEYS is missing or empty" >&2; exit 1; }
+    if grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' "$APT_PREVIOUS_KEYS"; then
+        gpg --batch --dearmor < "$APT_PREVIOUS_KEYS" >> "$work/trusted.gpg"
+    else
+        cat "$APT_PREVIOUS_KEYS" >> "$work/trusted.gpg"
+    fi
+    echo "old tree: also accepting signatures of the keys in $APT_PREVIOUS_KEYS"
+fi
+
+# verify_old SUITE: the old tree's SUITE is what a trusted key signed (see the header);
+# writes "FILENAME" lines of its packages to $work/carry. Exits on any mismatch.
+verify_old() {
+    vd=$old/dists/$1
+    refuse() { echo "old tree, $1: $2; not carried over, nothing published" >&2; exit 1; }
+    [ -f "$vd/InRelease" ] || refuse "$1" "no InRelease"
+    rm -f "$work/Release.old"
+    gpgv --quiet --keyring "$work/trusted.gpg" --output "$work/Release.old" "$vd/InRelease" 2> "$work/gpgv.err" || {
+        sed 's/^/  /' "$work/gpgv.err" >&2
+        refuse "$1" "InRelease is not signed by the signing key (key rotation: APT_PREVIOUS_KEYS)"
+    }
+    [ "$(sed -n 's/^Codename: //p' "$work/Release.old")" = "$1" ] || refuse "$1" "the signed Release is for another suite"
+    want=$(awk -v f=main/binary-amd64/Packages '
+        /^SHA256:/ { s = 1; next }
+        /^[^ ]/ { s = 0 }
+        s && $3 == f { print $1 }' "$work/Release.old")
+    [ -n "$want" ] || refuse "$1" "the signed Release has no SHA256 for main/binary-amd64/Packages"
+    [ -f "$vd/main/binary-amd64/Packages" ] || refuse "$1" "no Packages file"
+    [ "$(sha256sum < "$vd/main/binary-amd64/Packages" | cut -d' ' -f1)" = "$want" ] ||
+        refuse "$1" "Packages does not have the SHA256 of the signed Release"
+    # one "FILENAME SHA256" line per package ("-" for a field that is missing)
+    awk '
+        function flush() { if (p) print (f == "" ? "-" : f), (h == "" ? "-" : h); p = 0; f = ""; h = "" }
+        /^$/ { flush(); next }
+        { p = 1 }
+        /^Filename: / { f = $2 }
+        /^SHA256: / { h = $2 }
+        END { flush() }' "$vd/main/binary-amd64/Packages" > "$work/carry.sums"
+    : > "$work/carry"
+    while read -r vf vh; do
+        case $vf in
+            pool/*) ;;
+            *) refuse "$1" "package file $vf is not below pool/" ;;
+        esac
+        case /$vf/ in
+            */../*|*/./*|*//*) refuse "$1" "package file $vf is not a plain path below pool/" ;;
+        esac
+        [ -f "$old/$vf" ] && [ ! -L "$old/$vf" ] || refuse "$1" "$vf is missing"
+        [ "$(sha256sum < "$old/$vf" | cut -d' ' -f1)" = "$vh" ] || refuse "$1" "$vf does not have the SHA256 of Packages"
+        echo "$vf" >> "$work/carry"
+    done < "$work/carry.sums"
+}
+
 codenames=$(sed -n 's/^Codename: //p' "$work/conf/distributions")
 # Pass 1: the channel being updated, from the fresh builds.
 for cn in $codenames; do
@@ -56,17 +126,28 @@ for cn in $codenames; do
     [ $found = 1 ] || { echo "no packages for $cn in $debs/$distro" >&2; exit 1; }
     echo "$cn: new build"
 done
-# Pass 2: the other channel, carried over from the old tree. Both channels share one
-# pool; a file that pass 1 already put there (same name and version, e.g. an unchanged
-# fastrdp-freerdp3 build) is taken from the new pool so its checksum stays consistent.
+# Pass 2: the other channel, carried over from the old tree once verify_old accepted it.
+# Both channels share one pool; a file that pass 1 already put there (same name and
+# version: a vendored build both channels took from one CI cache hit) must be the
+# identical file. A different file of the same name would replace, under an unchanged
+# version, what the other channel's hosts have installed: refused.
 for cn in $codenames; do
     [ "${cn##*-}" != "$channel" ] || continue
-    pk="$old/dists/$cn/main/binary-amd64/Packages"
-    if [ -f "$pk" ]; then
-        sed -n 's/^Filename: //p' "$pk" | while read -r f; do
-            if [ -e "$out/$f" ]; then rr includedeb "$cn" "$out/$f"; else rr includedeb "$cn" "$old/$f"; fi
-        done
-        echo "$cn: carried over"
+    if [ -e "$old/dists/$cn" ]; then
+        verify_old "$cn"
+        while read -r f; do
+            if [ -e "$out/$f" ]; then
+                cmp -s "$out/$f" "$old/$f" || {
+                    echo "$cn: $f of the new build differs from the published file of the same name" \
+                        "and version; a rebuild needs a new version (set-version.sh <build>)" >&2
+                    exit 1
+                }
+                rr includedeb "$cn" "$out/$f"
+            else
+                rr includedeb "$cn" "$old/$f"
+            fi
+        done < "$work/carry"
+        echo "$cn: carried over (verified)"
     else
         echo "$cn: empty (nothing published yet)"
     fi

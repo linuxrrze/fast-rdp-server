@@ -48,7 +48,7 @@ The paths, users and modes are the ones the Ansible roles create; differences:
   installs only the selected ones).
 - `fastrdp-xrdp` creates the loopback TLS key/certificate and `rsakeys.ini` in
   its `postinst` if they are missing (the same commands as the role); they are
-  never shipped in the package and are removed on purge.
+  never shipped in the package and are removed on purge (see below for the exception).
 - **xrdp site configuration is not a conffile.** The xrdp role (or the admin) writes
   `/etc/xrdp/{xrdp.ini,sesman.ini,gfx.toml,startwm.sh}`, `/etc/X11/xrdp/xorg.conf`
   and `/etc/pam.d/xrdp-sesman`. xrdp 0.10 has no include or drop-in directory for
@@ -58,7 +58,9 @@ The paths, users and modes are the ones the Ansible roles create; differences:
   therefore installs upstream's versions to
   `/usr/share/fastrdp-xrdp/default-config/<path>` and never overwrites existing
   files, in the package and in the Ansible `build` path alike; `postinst` copies a
-  default only where the file is missing, and purge removes the files.
+  default only where the file is missing, and purge removes the files. Not when the
+  distribution's `xrdp` or `xorgxrdp` is installed by then (it replaced `fastrdp-xrdp`
+  and uses `/etc/xrdp`), and never a file that another package owns.
   `fastrdp-session` then replaces those copies with fastrdp's versions
   (fastrdp-defaults, `also=` upstream's file) in either installation order. Upgrading from
   `0.10.6.1+xorgxrdp0.10.5-1`, where they were conffiles: dpkg keeps them as obsolete
@@ -134,7 +136,7 @@ change (CI caches them), and fastrdp releases do not churn their versions.
 
 | Build | `fast-rdp-server` | vendored |
 |---|---|---|
-| tag `v0.2.0` (stable) | `0.2.0~deb13`, `0.2.0~ubuntu26.04` | `3.32.2-1~deb13`, ... |
+| tag `v0.2.0` (stable) | `0.2.0~deb13`, `0.2.0~ubuntu26.04` | `3.35.0-1+build20261224053000~deb13`, ... (changelog version + build time) |
 | main (testing) | `0.2.0+git20261019174203.2a530f1~deb13` (changelog version + commit time + sha) | same as stable |
 
 The `~<distro>` suffix makes the two distro builds distinct files in one pool,
@@ -145,6 +147,29 @@ The `debian/changelog` version always matches git: the release commit adds the
 entry and the tag `v<version>` names the same version. It is not bumped ahead
 after tagging, so testing builds carry the last release's version plus
 `+git<time>.<sha>`, which sorts above that release's stable build.
+
+A tag build fails (`packaging/ci/upstream-version.sh`, before anything is built or
+published) unless the tag is the release it names: `v<version>` equals the
+`debian/changelog` version of the tagged commit, and that commit is on `main` (CI
+fetches `origin/main` for the check). A mistyped tag, or one on a branch, therefore
+never reaches the stable channel.
+
+**Vendored packages: `+build<time>`.** Their version is the changelog version of
+`packaging/<name>/debian/changelog` plus the UTC time of the build
+(`set-version.sh <version> <distribution> <suffix> <build>`):
+`3.35.0-1+build20261224053000~deb13`. CI rebuilds a vendored package for an unchanged
+changelog version when a build dependency changed in the distribution or the cache
+expired (see [CI](#ci)); with the build time that rebuild is a newer version, which apt
+offers to the hosts, and a new file in the pool. The order is: builds before this
+scheme (`3.35.0-1~deb13`) < first build < rebuild < next changelog revision
+(`3.35.0-2+build...~deb13`). The `.deb`s are cached with their version, so `main` and a
+tag that hit the same cache publish the identical file to both channels.
+`publish.sh` refuses a package of the new build whose name and version the other
+channel has already published with other content. The roles compare the installed
+vendored version (without the distro suffix) against the changelog revision
+(`fastrdp-outdated-packages.sh`): any build of that revision is new enough, so a
+rebuild alone is not "older than these roles"; it arrives with `apt upgrade` or
+`fastrdp_apt_package_state: latest`.
 
 ## Building locally
 
@@ -185,8 +210,10 @@ dir=$(packaging/ci/prepare-vendored.sh xrdp /tmp/vendored)   # likewise for fast
    `packaging/ci/build-deps-key.sh` lists the version apt would install now of every
    Build-Depends package, the toolchain and lintian (the list is in the job log). A
    cache hit reuses the identical `.deb`s; a distribution update of any build
-   dependency (a new Xorg video ABI, a libavcodec or OpenSSL update) rebuilds.
-3. **build** (per distro): installs the vendored `fastrdp-freerdp3`, builds
+   dependency (a new Xorg video ABI, a libavcodec or OpenSSL update) rebuilds, as a
+   newer version (`+build<time>`, see [Versions](#versions)).
+3. **build** (per distro): for a tag, checks that it names the changelog version and
+   is on `main` ([Versions](#versions)); installs the vendored `fastrdp-freerdp3`, builds
    `fast-rdp-server`, runs lintian (`--fail-on error`), then installs **all**
    packages in the container and runs `tests/packaging/check-installed.sh` (users
    and groups, units, module RUNPATH, DT_RPATH of the vendored binaries, FreeRDP
@@ -199,8 +226,10 @@ dir=$(packaging/ci/prepare-vendored.sh xrdp /tmp/vendored)   # likewise for fast
 6. **publish** (push to `main` or tag `v*`, after tests, build and e2e): rebuilds the
    APT repository, force-pushes it as a single commit to `gh-pages` and starts the
    `pages` workflow on `main`, which deploys that tree to GitHub Pages and waits until
-   the site serves it (see [Pages](#pages)); for tags also attaches the `.deb`s and the
-   source archives to a GitHub release.
+   the site serves it (see [Pages](#pages)).
+7. **release** (tags, after publish): attaches the `.deb`s and the source archives to a
+   GitHub release. Its own job, so the third-party release action runs with
+   `contents: write` only, on a runner that never held the signing key.
 
 **Distribution drift.** The workflow also runs every Monday (`schedule`, 05:17 UTC)
 on `main`, without publishing: tests, vendored builds, install test and e2e suites
@@ -245,6 +274,26 @@ one's channel), and no publish may be dropped:
 `tests/packaging/test_publish_gh_pages.sh` (`make test-scripts`) runs the script
 against a local bare repository with a concurrent publish of the other channel
 during the build.
+
+### Publishing: the old tree is verified
+
+Carrying the other channel over signs it again, so `publish.sh` does not trust the
+`gh-pages` tree it reads: whoever can push to that branch (any token with
+`contents: write`) could have replaced a package there. Clients would reject the
+unsigned change, but the next publish would sign it. A suite is carried over only if
+
+- its `InRelease` is signed by the signing key (`gpgv` against the public part of
+  `APT_SIGNING_KEY_ID`), and the signed `Release` is for that suite,
+- its `Packages` file has the SHA256 the signed `Release` gives,
+- every package is a plain path below `pool/` and has the SHA256 from `Packages`.
+
+Otherwise the publish stops before anything is signed or pushed, and names the suite
+and the file. A suite the branch does not have at all is empty (first publish). Limits:
+a complete earlier tree, put back with its signatures, passes (the check cannot know
+which publish was the last one), and `sources/` (not signed, not installed by apt) is
+carried over as it is. `tests/packaging/test_publish.sh` covers a replaced package, a
+changed `Packages`, a suite signed with another key, a missing signature, another
+suite's signed tree and paths outside `pool/`.
 
 ## APT repository
 
@@ -307,11 +356,13 @@ step that signs and pushes (passphrase, `GH_TOKEN`) get the secrets, not the who
 job; the next step kills `gpg-agent` and deletes the imported keyring
 (`$RUNNER_TEMP/gnupg`), also after a failure, before the job's later steps (among
 them the third-party `softprops/action-gh-release`) run. Checkouts keep no token in
-`.git/config` (`persist-credentials: false`; the gh-pages push passes it in the URL).
+`.git/config` (`persist-credentials: false`; the gh-pages push passes it as an HTTP
+header from the environment, `GIT_CONFIG_*`, not in the URL or on a command line).
 All actions are pinned to commit SHAs with the version as a comment; Dependabot
 (`.github/dependabot.yml`) opens weekly update PRs for them. A moved tag of an action
 therefore cannot reach the key, which would let it sign packages every fastrdp host
-installs as root.
+installs as root. The one third-party action (`softprops/action-gh-release`) runs in
+the separate `release` job.
 
 ### Pages
 
@@ -348,7 +399,15 @@ The deployment leaves out dotfiles (`.nojekyll` is only in the branch; Pages run
 Jekyll for an Actions deployment anyway).
 
 Key rotation: publish the new public key next to the old one first (both in
-the clients' `Signed-By` file), then switch the secrets.
+the clients' `Signed-By` file, i.e. in `packaging/apt/fast-rdp-server-archive-keyring.asc`,
+the old key first: a `fastrdp-archive-keyring` update brings it to the hosts), then
+switch the secrets, with the new key first in that file. The first publish with the new
+key finds a `gh-pages` tree signed with the old one, which the verification above
+refuses. For that publish, commit the old public key as
+`packaging/apt/previous-signing-keys.asc`: the workflow passes the file to `publish.sh`
+as `APT_PREVIOUS_KEYS` (public keys, armored or binary, that may have signed the old
+tree as well). Every publish signs all suites, so the file can be removed after the
+first successful one. The same variable serves a manual run of `publish.sh`.
 
 ### Client setup
 
@@ -412,8 +471,22 @@ No backports or pinning are needed on Debian 13: the proxy module uses
 fastrdp_install_method: apt
 fastrdp_apt_channel: stable          # or testing
 fastrdp_apt_key_checksum: "sha256:<sha256 of the .asc file>"   # recommended
-# fastrdp_apt_repo_url, fastrdp_apt_suite, fastrdp_apt_key_url, fastrdp_apt_package_state
+# fastrdp_apt_repo_url, fastrdp_apt_suite, fastrdp_apt_key_url, fastrdp_apt_package_state,
+# fastrdp_apt_key_refresh
 ```
+
+The repository key: on a host without it the `base` role downloads
+`fastrdp_apt_key_url` once (to `/etc/apt/keyrings/fast-rdp-server.asc`, checked against
+`fastrdp_apt_key_checksum`), installs `fastrdp-archive-keyring` from the repository and
+then points `Signed-By` at that package's key
+(`/usr/share/keyrings/fast-rdp-server-archive-keyring.asc`); the downloaded file is
+removed. Every run keeps the keyring package at the latest version, so an extended
+expiry date or a new signing key reaches the hosts as a package update (a downloaded
+file would never be refreshed). A host that missed such an update rejects the
+repository and cannot fetch the new keyring package: run the roles once with
+`-e fastrdp_apt_key_refresh=true` (downloads the key again and uses it until the
+package is up to date; if `apt update` already fails in the base packages task, remove
+`/etc/apt/sources.list.d/fast-rdp-server.sources` first).
 
 In `apt` mode the roles install `fastrdp-broker` + `libpam-fastrdp-token`
 (broker), `fastrdp-freerdp3` + `fastrdp-proxy-module` (freerdp_proxy),
