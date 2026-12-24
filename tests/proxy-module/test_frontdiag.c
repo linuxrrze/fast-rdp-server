@@ -57,6 +57,16 @@ int main(void)
 	CHECK(strstr(line, "client \"\" build") != NULL, "%s", line);
 	CHECK(strchr(line, '\n') == NULL, "%s", line);
 
+	/* user names, broker texts: the same bytes go, a quote stays, the buffer bounds it */
+	char safe[16];
+	CHECK(strcmp(fastrdp_log_safe("al\r\n[x] \"b\"\x7f\x9b\t", safe, sizeof(safe)), "al??[x] \"b\"???") == 0,
+	      "%s", safe);
+	CHECK(fastrdp_log_safe("alice@EXAMPLE.ORG", safe, sizeof(safe)) == safe, "returns out");
+	CHECK(strcmp(safe, "alice@EXAMPLE.O") == 0, "%s", safe);
+	CHECK(strcmp(fastrdp_log_safe(NULL, safe, sizeof(safe)), "") == 0, "%s", safe);
+	CHECK(strcmp(fastrdp_log_safe("x", safe, 1), "") == 0, "size 1");
+	CHECK(strcmp(fastrdp_log_safe("x", NULL, 0), "") == 0, "no buffer");
+
 	CHECK(strcmp(fastrdp_save_session_info_name(0), "logon (v1)") == 0, "type 0");
 	CHECK(strcmp(fastrdp_save_session_info_name(2), "plain notify") == 0, "type 2");
 	CHECK(strncmp(fastrdp_save_session_info_name(3), "extended", 8) == 0, "type 3");

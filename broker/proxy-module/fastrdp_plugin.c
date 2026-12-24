@@ -99,6 +99,7 @@
 #include <freerdp/private/proxy_client.h>
 
 #include "fastrdp_addr.h"
+#include "fastrdp_brokerio.h"
 #include "fastrdp_code.h"
 #include "fastrdp_frontdiag.h"
 #include "fastrdp_gfx.h"
@@ -128,6 +129,9 @@
 #define DEFAULT_SOCKET "/run/fastrdp/broker.sock"
 #define DEFAULT_TIMEOUT_S 180 /* Ansible fastrdp_proxy_broker_timeout */
 #define MAX_REPLY (64 * 1024)
+/* Bytes of a client- or broker-supplied string in a log line (fastrdp_log_safe(): user
+ * names, the Kerberos principal, the broker's error text, host and desktop names) */
+#define LOG_NAME 128
 
 typedef struct
 {
@@ -153,11 +157,13 @@ typedef struct
 	int logon_state; /* FASTRDP_LOGON_*, atomic */
 } fastrdpSession;
 
+/* Secrets are wiped with explicit_bzero(): a memset() before free() or at the end of a
+ * buffer's life is a dead store the compiler removes. */
 static void wipe_free(char** s)
 {
 	if (*s)
 	{
-		memset(*s, 0, strlen(*s));
+		explicit_bzero(*s, strlen(*s));
 		free(*s);
 		*s = NULL;
 	}
@@ -850,7 +856,9 @@ static void ws_code_end(waitingScreen* ws);
 static void waiting_screen_progress(waitingScreen* ws, const cJSON* msg)
 {
 	const char* kind = json_str(msg, "progress");
-	WLog_DBG(TAG, "[%s] broker progress: %s", ws->pdata->session_id, kind ? kind : "?");
+	char kind_log[32];
+	WLog_DBG(TAG, "[%s] broker progress: %s", ws->pdata->session_id,
+	         kind ? fastrdp_log_safe(kind, kind_log, sizeof(kind_log)) : "?");
 	/* the broker moved on without the picker's answer (its wait ended) */
 	if (ws->picker.state == WS_PICKER_SHOWN)
 		ws_picker_end(ws);
@@ -1030,6 +1038,19 @@ static const char* ws_reading_what(const waitingScreen* ws)
 	return "waiting screen";
 }
 
+/* Frees a parsed line from the broker; a login reply holds the back-end password
+ * ("target": {"password": ...}), which is wiped first. */
+static void reply_wipe_free(cJSON* reply)
+{
+	if (!reply)
+		return;
+	cJSON* tp = cJSON_GetObjectItemCaseSensitive(
+	    cJSON_GetObjectItemCaseSensitive(reply, "target"), "password");
+	if (cJSON_IsString(tp) && tp->valuestring)
+		explicit_bzero(tp->valuestring, strlen(tp->valuestring));
+	cJSON_Delete(reply);
+}
+
 /* Sends one JSON line and waits for the one-line reply (parsed into *reply, caller frees).
  * With `abort_on`, the wait ends early when that session's front connection closes or
  * its abort event is set (abort_fds()); the broker sees its connection closed and stops
@@ -1055,26 +1076,48 @@ static brokerCallResult broker_call(const char* path, const cJSON* request, int 
 	if (!text || !buf)
 		goto out;
 
-	struct sockaddr_un addr = { .sun_family = AF_UNIX };
-	if (strlen(path) >= sizeof(addr.sun_path))
-		goto out;
-	strcpy(addr.sun_path, path);
-
-	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (fd < 0 || connect(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0)
-	{
+	/* connect and the request count against the timeout as well, and end early like the
+	 * wait for the reply (fastrdp_brokerio.h: a broker that hangs with a full backlog) */
+	struct timespec start;
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	struct timespec deadline = start;
+	deadline.tv_sec += timeout_s;
+	struct pollfd watch[MAX_ABORT_FDS];
+	const nfds_t nwatch = abort_fds(abort_on, watch, MAX_ABORT_FDS);
+	int io = fastrdp_brokerio_connect(path, watch, nwatch, &deadline, &fd);
+	if (io == FASTRDP_BROKERIO_FAILED)
 		WLog_ERR(TAG, "[%s] cannot connect to broker at %s: %s", sid, path, strerror(errno));
-		goto out;
+	else if (io == FASTRDP_BROKERIO_OK)
+	{
+		io = fastrdp_brokerio_send(fd, text, strlen(text), watch, nwatch, &deadline);
+		if (io == FASTRDP_BROKERIO_OK)
+			io = fastrdp_brokerio_send(fd, "\n", 1, watch, nwatch, &deadline);
+		if (io == FASTRDP_BROKERIO_FAILED)
+			WLog_ERR(TAG, "[%s] request not sent to the broker: %s", sid, strerror(errno));
+		else if (io == FASTRDP_BROKERIO_OK && !fastrdp_brokerio_blocking(fd))
+		{
+			WLog_ERR(TAG, "[%s] broker socket: %s", sid, strerror(errno));
+			io = FASTRDP_BROKERIO_FAILED;
+		}
 	}
-
-	if (!write_all(fd, text, strlen(text)) || !write_all(fd, "\n", 1))
+	if (io == FASTRDP_BROKERIO_TIMED_OUT)
+	{
+		WLog_ERR(TAG, "[%s] broker not reached within %d s", sid, timeout_s);
+		rc = BROKER_TIMED_OUT;
+	}
+	else if (io == FASTRDP_BROKERIO_ABORTED)
+	{
+		WLog_WARN(TAG, "[%s] front connection closed while waiting for the broker (before it "
+		               "had the request), request abandoned",
+		          sid);
+		rc = BROKER_ABANDONED;
+	}
+	if (io != FASTRDP_BROKERIO_OK)
 		goto out;
 
 	struct pollfd fds[1 + MAX_ABORT_FDS] = { { .fd = fd, .events = POLLIN } };
 
 	size_t used = 0;
-	struct timespec start;
-	clock_gettime(CLOCK_MONOTONIC, &start);
 	while (used < MAX_REPLY)
 	{
 		struct timespec now;
@@ -1176,7 +1219,7 @@ static brokerCallResult broker_call(const char* path, const cJSON* request, int 
 			const BOOL progress = cJSON_IsObject(msg) && cJSON_HasObjectItem(msg, "progress");
 			if (progress && ++screen->progress <= WS_MAX_PROGRESS)
 				waiting_screen_progress(screen, msg);
-			cJSON_Delete(msg);
+			reply_wipe_free(msg); /* not a progress line: the reply, parsed again below */
 			if (screen->picker.gone)
 			{
 				rc = BROKER_ABANDONED;
@@ -1226,12 +1269,12 @@ out:
 		close(fd);
 	if (text)
 	{
-		memset(text, 0, strlen(text));
+		explicit_bzero(text, strlen(text));
 		free(text);
 	}
 	if (buf)
 	{
-		memset(buf, 0, MAX_REPLY);
+		explicit_bzero(buf, MAX_REPLY);
 		free(buf);
 	}
 	return rc;
@@ -1664,12 +1707,12 @@ static BOOL ws_picker_drain(waitingScreen* ws)
 static void ws_input_take(waitingScreen* ws)
 {
 	wsPicker* pk = &ws->picker;
-	if (pk->keyboard)
-		return; /* taken already */
 	memset(pk->keys, 0, sizeof(pk->keys));
 	pk->unicode = 0;
 	pk->armed = FALSE;
 	ws->code.unicode = 0;
+	if (pk->keyboard)
+		return; /* taken already (WaitingScreenObserve, the waiting screen over GFX) */
 	rdpInput* input = ws->pdata->ps->input;
 	pk->sync = input->SynchronizeEvent;
 	pk->keyboard = input->KeyboardEvent;
@@ -2557,7 +2600,12 @@ static void log_front_info(proxyData* pdata)
  * auto-reconnect cookie): whether mstsc gets a logon notification or an auto-reconnect
  * cookie that it would bring to its next connection (backlog A5). The proxy's callback is
  * the same for all sessions (rdp_send_save_session_info()), so one copy is kept. */
-static pSaveSessionInfo fastrdp_save_session_info_orig;
+static pSaveSessionInfo fastrdp_save_session_info_orig; /* atomic, set once */
+
+static pSaveSessionInfo save_session_info_orig(void)
+{
+	return __atomic_load_n(&fastrdp_save_session_info_orig, __ATOMIC_ACQUIRE);
+}
 
 static BOOL fastrdp_save_session_info(rdpContext* context, UINT32 type, const void* data)
 {
@@ -2587,8 +2635,8 @@ static BOOL fastrdp_save_session_info(rdpContext* context, UINT32 type, const vo
 			return TRUE;
 		}
 	}
-	return fastrdp_save_session_info_orig ? fastrdp_save_session_info_orig(context, type, data)
-	                                      : FALSE;
+	const pSaveSessionInfo orig = save_session_info_orig();
+	return orig ? orig(context, type, data) : FALSE;
 }
 
 static void watch_save_session_info(proxyData* pdata)
@@ -2596,9 +2644,12 @@ static void watch_save_session_info(proxyData* pdata)
 	rdpUpdate* update = pdata->ps->update;
 	if (!update || !update->SaveSessionInfo || update->SaveSessionInfo == fastrdp_save_session_info)
 		return;
-	if (!fastrdp_save_session_info_orig)
-		fastrdp_save_session_info_orig = update->SaveSessionInfo;
-	if (update->SaveSessionInfo == fastrdp_save_session_info_orig)
+	/* peer threads of several connections get here at once: the first one's callback stays */
+	pSaveSessionInfo orig = NULL;
+	if (__atomic_compare_exchange_n(&fastrdp_save_session_info_orig, &orig, update->SaveSessionInfo,
+	                                FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+		orig = update->SaveSessionInfo;
+	if (update->SaveSessionInfo == orig)
 		update->SaveSessionInfo = fastrdp_save_session_info;
 }
 
@@ -2679,8 +2730,9 @@ static void ws_picker_start(waitingScreen* ws, const cJSON* msg)
 
 	ws_input_take(ws);
 	pk->state = WS_PICKER_SHOWN;
+	char def_log[WS_PICKER_NAME + 1];
 	WLog_INFO(TAG, "[%s] desktop picker: %u desktops, default %s, %d s", sid, pk->n,
-	          pk->names[pk->def], (int)t->valuedouble);
+	          fastrdp_log_safe(pk->names[pk->def], def_log, sizeof(def_log)), (int)t->valuedouble);
 	if (ws_picker_drain(ws))
 		pk->armed = TRUE;
 }
@@ -2725,8 +2777,9 @@ static BOOL ws_picker_answer(waitingScreen* ws, int fd)
 {
 	wsPicker* pk = &ws->picker;
 	const char* name = pk->answer >= 0 ? pk->names[pk->answer] : NULL;
+	char name_log[WS_PICKER_NAME + 1];
 	WLog_INFO(TAG, "[%s] desktop picker: %s (%s)", ws->pdata->session_id,
-	          name ? name : "default desktop", pk->how);
+	          name ? fastrdp_log_safe(name, name_log, sizeof(name_log)) : "default desktop", pk->how);
 	ws_picker_end(ws);
 	cJSON* msg = cJSON_CreateObject();
 	if (!msg)
@@ -2810,8 +2863,8 @@ static void ws_code_show(waitingScreen* ws)
 	text[n++] = field;
 	fastrdp_panel_set_text(ws->panel, text, n);
 	ws_redraw(ws, FALSE);
-	memset(mask, 0, sizeof(mask));
-	memset(field, 0, sizeof(field));
+	explicit_bzero(mask, sizeof(mask));
+	explicit_bzero(field, sizeof(field));
 }
 
 /* Shows the field and reads the client's input for it. */
@@ -2903,14 +2956,14 @@ static BOOL ws_code_answer(waitingScreen* ws, int fd)
 		cJSON* item = cJSON_AddStringToObject(msg, "code", digits);
 		text = item ? cJSON_PrintUnformatted(msg) : NULL;
 		if (item && item->valuestring)
-			memset(item->valuestring, 0, strlen(item->valuestring));
+			explicit_bzero(item->valuestring, strlen(item->valuestring));
 	}
 	cJSON_Delete(msg);
-	memset(digits, 0, sizeof(digits));
+	explicit_bzero(digits, sizeof(digits));
 	if (text)
 	{
 		ok = write_all(fd, text, strlen(text)) && write_all(fd, "\n", 1);
-		memset(text, 0, strlen(text));
+		explicit_bzero(text, strlen(text));
 		free(text);
 	}
 	WLog_INFO(TAG, "[%s] code %u from the waiting screen %s the broker", ws->pdata->session_id,
@@ -3038,15 +3091,14 @@ static void discard_remote_credentials(KERB_TICKET_LOGON* logon,
 	if (logon)
 	{
 		if (logon->ServiceTicket && logon->ServiceTicketLength)
-			memset(logon->ServiceTicket, 0, logon->ServiceTicketLength);
+			explicit_bzero(logon->ServiceTicket, logon->ServiceTicketLength);
 		if (logon->TicketGrantingTicket && logon->TicketGrantingTicketLength)
-			memset(logon->TicketGrantingTicket, 0, logon->TicketGrantingTicketLength);
+			explicit_bzero(logon->TicketGrantingTicket, logon->TicketGrantingTicketLength);
 		logon->ServiceTicketLength = logon->TicketGrantingTicketLength = 0;
 	}
 	if (supp)
-		memset(supp, 0,
-		       offsetof(MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL, EncryptedCreds) +
-		           supp->EncryptedCredsSize);
+		explicit_bzero(supp, offsetof(MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL, EncryptedCreds) +
+		                         supp->EncryptedCredsSize);
 }
 
 /* peer->RemoteCredentials: the client sent TSRemoteGuardCreds ([MS-CSSP] 2.2.1.2.3)
@@ -3116,9 +3168,8 @@ static BOOL fastrdp_server_activate(proxyPlugin* plugin, proxyData* pdata, void*
 	if (!__atomic_compare_exchange_n(&s->logon_state, &expected, FASTRDP_LOGON_PROXY, FALSE,
 	                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
 		return TRUE; /* the back-end's came just now */
-	const pSaveSessionInfo send = fastrdp_save_session_info_orig
-	                                  ? fastrdp_save_session_info_orig
-	                                  : pdata->ps->update->SaveSessionInfo;
+	const pSaveSessionInfo orig = save_session_info_orig();
+	const pSaveSessionInfo send = orig ? orig : pdata->ps->update->SaveSessionInfo;
 	if (send && send(pdata->ps, INFO_TYPE_LOGON_PLAIN_NOTIFY, NULL))
 		WLog_INFO(TAG, "[%s] logon notification to the client (Save Session Info, plain notify)",
 		          pdata->session_id);
@@ -3227,12 +3278,17 @@ static BOOL fastrdp_server_peer_logon(proxyPlugin* plugin, proxyData* pdata, voi
 		char evidence[256] = "not available";
 		if (s->kdc_evidence)
 			kdc_evidence_summary(s->kdc_evidence, evidence, sizeof(evidence));
+		/* the user name is the client's, the indicators are the KDC's: nothing of them
+		 * may break the log line */
+		char principal_log[LOG_NAME], user_log[LOG_NAME], evidence_log[sizeof(evidence)];
 		WLog_INFO(TAG, "[%s] NLA logon: principal %s, rdp user %s%s; KDC evidence: %s",
-		          pdata->session_id, s->principal, s->user ? s->user : "(none)",
+		          pdata->session_id,
+		          fastrdp_log_safe(s->principal, principal_log, sizeof(principal_log)),
+		          s->user ? fastrdp_log_safe(s->user, user_log, sizeof(user_log)) : "(none)",
 		          s->smartcard      ? " (smartcard)"
 		          : s->remote_guard ? " (Remote Credential Guard, identity only)"
 		                            : "",
-		          evidence);
+		          fastrdp_log_safe(evidence, evidence_log, sizeof(evidence_log)));
 	}
 	else if (!config_bool(pdata, "AllowTls", FALSE))
 	{
@@ -3451,9 +3507,15 @@ static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* pa
 	if (timeout <= 0 || timeout > 600)
 		timeout = DEFAULT_TIMEOUT_S;
 	handshake_timeout_check(pdata, timeout);
-	const brokerCallResult called =
-	    broker_call(config_str(pdata, "BrokerSocket", DEFAULT_SOCKET), req, (int)timeout, pdata,
-	                screen, &reply);
+	/* a front connection that failed while the module read it for the GFX set-up or the
+	 * reactivation: nobody to log in (no MFA push, no session start) */
+	brokerCallResult called = BROKER_ABANDONED;
+	if (screen && screen->picker.gone)
+		WLog_WARN(TAG, "[%s] front connection failed before the broker was asked, login abandoned",
+		          pdata->session_id);
+	else
+		called = broker_call(config_str(pdata, "BrokerSocket", DEFAULT_SOCKET), req, (int)timeout,
+		                     pdata, screen, &reply);
 	if (!screen || (!screen->observe && !screen->gfx.used))
 	{
 		const unsigned long unread = front_unread_bytes(pdata);
@@ -3466,7 +3528,7 @@ static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* pa
 	/* the request held the user's password */
 	cJSON* pw = cJSON_GetObjectItemCaseSensitive(req, "password");
 	if (cJSON_IsString(pw))
-		memset(pw->valuestring, 0, strlen(pw->valuestring));
+		explicit_bzero(pw->valuestring, strlen(pw->valuestring));
 	cJSON_Delete(req);
 
 	errinfo = ERRINFO_CB_DESTINATION_NOT_FOUND; /* broker down or malformed reply */
@@ -3482,8 +3544,10 @@ static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* pa
 	{
 		errinfo = errinfo_for_reply(reply);
 		const char* err = json_str(reply, "error");
+		char user_log[LOG_NAME], err_log[LOG_NAME];
 		WLog_WARN(TAG, "[%s] broker refused %s: %s", pdata->session_id,
-		          s->user ? s->user : "(none)", err ? err : "?");
+		          s->user ? fastrdp_log_safe(s->user, user_log, sizeof(user_log)) : "(none)",
+		          err ? fastrdp_log_safe(err, err_log, sizeof(err_log)) : "?");
 		goto out;
 	}
 
@@ -3514,8 +3578,14 @@ static BOOL fastrdp_fetch_target(proxyPlugin* plugin, proxyData* pdata, void* pa
 	ev->target_port = (UINT16)port->valueint;
 	ev->fetch_method = PROXY_FETCH_TARGET_USE_CUSTOM_ADDR;
 	s->routed = TRUE;
+	const char* ruser = json_str(reply, "user");
+	const char* rdesktop = json_str(reply, "desktop");
+	char ruser_log[LOG_NAME], host_log[LOG_NAME], sec_log[16], rdesktop_log[LOG_NAME];
 	WLog_INFO(TAG, "[%s] %s -> %s:%d (%s, desktop %s)", pdata->session_id,
-	          json_str(reply, "user"), host, port->valueint, sec, json_str(reply, "desktop"));
+	          ruser ? fastrdp_log_safe(ruser, ruser_log, sizeof(ruser_log)) : "?",
+	          fastrdp_log_safe(host, host_log, sizeof(host_log)), port->valueint,
+	          fastrdp_log_safe(sec, sec_log, sizeof(sec_log)),
+	          rdesktop ? fastrdp_log_safe(rdesktop, rdesktop_log, sizeof(rdesktop_log)) : "?");
 	rc = TRUE;
 
 out:
@@ -3535,21 +3605,14 @@ out:
 		if (errinfo)
 			set_front_errinfo(pdata, errinfo);
 	}
-	if (reply)
-	{
-		cJSON* t = cJSON_GetObjectItemCaseSensitive(reply, "target");
-		cJSON* tp = cJSON_GetObjectItemCaseSensitive(t, "password");
-		if (cJSON_IsString(tp))
-			memset(tp->valuestring, 0, strlen(tp->valuestring));
-		cJSON_Delete(reply);
-	}
+	reply_wipe_free(reply);
 	/* The front password is no longer needed once the broker has it. The back-end
 	 * client context copied it too; ClientPreConnect replaces that copy. */
 	if (s)
 		wipe_free(&s->password);
 	const char* fpw = freerdp_settings_get_string(front, FreeRDP_Password);
 	if (fpw)
-		memset((void*)fpw, 0, strlen(fpw));
+		explicit_bzero((void*)fpw, strlen(fpw));
 	(void)freerdp_settings_set_string(front, FreeRDP_Password, NULL);
 	return rc;
 }
@@ -3644,10 +3707,14 @@ static BOOL fastrdp_client_x509_refused(proxyPlugin* plugin, proxyData* pdata, v
 			got = freerdp_certificate_get_fingerprint_by_hash_ex(cert, "sha256", FALSE);
 		freerdp_certificate_free(cert);
 	}
+	char host_log[LOG_NAME]; /* the broker's target host */
 	WLog_ERR(TAG,
 	         "[%s] back-end %s:%u presented certificate sha256 %s, the broker expects %s: "
 	         "refusing (another process on the back-end port?)",
-	         pdata->session_id, (pc && pc->remote_hostname) ? pc->remote_hostname : "?",
+	         pdata->session_id,
+	         (pc && pc->remote_hostname)
+	             ? fastrdp_log_safe(pc->remote_hostname, host_log, sizeof(host_log))
+	             : "?",
 	         pc ? (unsigned)pc->remote_port : 0U, got ? got : "(unreadable)",
 	         (s && s->target_cert_sha256[0]) ? s->target_cert_sha256 : "(none)");
 	free(got);
@@ -3698,8 +3765,14 @@ static SECURITY_STATUS fastrdp_ntlm_refused(void* client, const SEC_WINNT_AUTH_I
 	return SEC_E_LOGON_DENIED;
 }
 
-/* The transport's own ReadPdu, wrapped by fastrdp_read_pdu() until NLA starts. */
+/* The transport's own ReadPdu, wrapped by fastrdp_read_pdu() until NLA starts. Atomic, set
+ * once (install_read_pdu_wrapper() runs on the peer threads of several connections). */
 static pTransportRWFkt fastrdp_default_read_pdu = NULL;
+
+static pTransportRWFkt default_read_pdu(void)
+{
+	return __atomic_load_n(&fastrdp_default_read_pdu, __ATOMIC_ACQUIRE);
+}
 
 static BOOL is_x224_connection_request(const BYTE* b, size_t n)
 {
@@ -3715,8 +3788,9 @@ static BOOL is_x224_connection_request(const BYTE* b, size_t n)
  * reads PDUs unwrapped. */
 static int fastrdp_read_pdu(rdpTransport* transport, wStream* s)
 {
-	WINPR_ASSERT(fastrdp_default_read_pdu);
-	const int rc = fastrdp_default_read_pdu(transport, s);
+	const pTransportRWFkt read_pdu = default_read_pdu();
+	WINPR_ASSERT(read_pdu);
+	const int rc = read_pdu(transport, s);
 	if (rc <= 0)
 		return rc;
 	const BYTE* b = Stream_Buffer(s);
@@ -3752,7 +3826,7 @@ static int fastrdp_read_pdu(rdpTransport* transport, wStream* s)
 	if (cur && cur->ReadPdu == fastrdp_read_pdu)
 	{
 		rdpTransportIo io = *cur;
-		io.ReadPdu = fastrdp_default_read_pdu;
+		io.ReadPdu = read_pdu;
 		if (!freerdp_set_io_callbacks(ctx, &io))
 			WLog_WARN(TAG, "[%s] could not restore the transport callbacks", sid);
 	}
@@ -3764,9 +3838,11 @@ static BOOL install_read_pdu_wrapper(rdpContext* ctx)
 	const rdpTransportIo* cur = freerdp_get_io_callbacks(ctx);
 	if (!cur || !cur->ReadPdu)
 		return TRUE; /* nothing to wrap; only the log line is lost */
-	if (!fastrdp_default_read_pdu)
-		fastrdp_default_read_pdu = cur->ReadPdu;
-	if (cur->ReadPdu != fastrdp_default_read_pdu)
+	pTransportRWFkt read_pdu = NULL;
+	if (__atomic_compare_exchange_n(&fastrdp_default_read_pdu, &read_pdu, cur->ReadPdu, FALSE,
+	                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+		read_pdu = cur->ReadPdu;
+	if (cur->ReadPdu != read_pdu)
 		return TRUE; /* someone else's transport (stream dump/replay): leave it alone */
 	rdpTransportIo io = *cur;
 	io.ReadPdu = fastrdp_read_pdu;

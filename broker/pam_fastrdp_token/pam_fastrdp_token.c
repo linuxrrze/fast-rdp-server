@@ -30,8 +30,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cjson/cJSON.h>
@@ -43,6 +45,8 @@
 #define TOKEN_PREFIX "fastrdp1:"
 #define DEFAULT_SOCKET "/run/fastrdp/token.sock"
 #define MAX_REPLY 8192
+#define DEFAULT_TIMEOUT_S 10
+#define MAX_TIMEOUT_S 600
 
 struct options
 {
@@ -54,21 +58,52 @@ struct options
 static void parse_args(pam_handle_t* pamh, int argc, const char** argv, struct options* o)
 {
 	o->socket = DEFAULT_SOCKET;
-	o->timeout_ms = 10000;
+	o->timeout_ms = DEFAULT_TIMEOUT_S * 1000;
 	o->debug = 0;
 	for (int i = 0; i < argc; i++)
 	{
 		if (strncmp(argv[i], "socket=", 7) == 0)
 			o->socket = argv[i] + 7;
 		else if (strncmp(argv[i], "timeout=", 8) == 0)
-			o->timeout_ms = atoi(argv[i] + 8) * 1000;
+		{
+			/* seconds, 1..MAX_TIMEOUT_S; anything else: the default */
+			char* end = NULL;
+			errno = 0;
+			const long t = strtol(argv[i] + 8, &end, 10);
+			if (errno == 0 && end != argv[i] + 8 && *end == '\0' && t >= 1 && t <= MAX_TIMEOUT_S)
+				o->timeout_ms = (int)t * 1000;
+			else
+			{
+				pam_syslog(pamh, LOG_WARNING, "timeout=%s ignored (1..%d seconds)", argv[i] + 8,
+				           MAX_TIMEOUT_S);
+				o->timeout_ms = DEFAULT_TIMEOUT_S * 1000;
+			}
+		}
 		else if (strcmp(argv[i], "debug") == 0)
 			o->debug = 1;
 		else
 			pam_syslog(pamh, LOG_WARNING, "unknown option: %s", argv[i]);
 	}
-	if (o->timeout_ms <= 0)
-		o->timeout_ms = 10000;
+}
+
+/* Milliseconds until the deadline (CLOCK_MONOTONIC); <= 0 once it passed. */
+static long ms_left(const struct timespec* deadline)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (long)(deadline->tv_sec - now.tv_sec) * 1000 +
+	       (deadline->tv_nsec - now.tv_nsec) / 1000000;
+}
+
+/* The time left as the socket's send timeout, which also bounds connect() on an AF_UNIX
+ * socket (a broker that does not accept: full backlog). 0 if the deadline passed. */
+static int set_send_timeout(int fd, const struct timespec* deadline)
+{
+	const long ms = ms_left(deadline);
+	if (ms <= 0)
+		return 0;
+	const struct timeval tv = { .tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000 };
+	return setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0;
 }
 
 static void wipe(char* s, size_t n)
@@ -102,22 +137,33 @@ static int redeem(pam_handle_t* pamh, const struct options* o, const char* user,
 	if (strlen(o->socket) >= sizeof(addr.sun_path))
 		goto out;
 	strcpy(addr.sun_path, o->socket);
+	/* one deadline for connect, request and reply: a broker that hangs or trickles its
+	 * answer cannot hold the login longer than timeout= */
+	struct timespec deadline;
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += o->timeout_ms / 1000;
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (fd < 0 || connect(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0)
+	if (fd < 0 || !set_send_timeout(fd, &deadline) ||
+	    connect(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0)
 	{
 		pam_syslog(pamh, LOG_ERR, "cannot reach broker at %s: %s", o->socket, strerror(errno));
 		goto out;
 	}
 
 	size_t len = strlen(text);
-	if (send(fd, text, len, MSG_NOSIGNAL) != (ssize_t)len || send(fd, "\n", 1, MSG_NOSIGNAL) != 1)
+	if (!set_send_timeout(fd, &deadline) || send(fd, text, len, MSG_NOSIGNAL) != (ssize_t)len ||
+	    !set_send_timeout(fd, &deadline) || send(fd, "\n", 1, MSG_NOSIGNAL) != 1)
+	{
+		pam_syslog(pamh, LOG_ERR, "request not sent to the broker");
 		goto out;
+	}
 
 	size_t used = 0;
 	while (used < MAX_REPLY && !memchr(buf, '\n', used))
 	{
 		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		int pr = poll(&pfd, 1, o->timeout_ms);
+		const long left = ms_left(&deadline);
+		int pr = left > 0 ? poll(&pfd, 1, (int)left) : 0;
 		if (pr < 0 && errno == EINTR)
 			continue;
 		if (pr <= 0)
@@ -125,8 +171,8 @@ static int redeem(pam_handle_t* pamh, const struct options* o, const char* user,
 			pam_syslog(pamh, LOG_ERR, "broker timeout");
 			goto out;
 		}
-		ssize_t n = recv(fd, buf + used, MAX_REPLY - used, 0);
-		if (n < 0 && errno == EINTR)
+		ssize_t n = recv(fd, buf + used, MAX_REPLY - used, MSG_DONTWAIT);
+		if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
 			continue;
 		if (n <= 0)
 			break;

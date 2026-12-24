@@ -3,9 +3,10 @@
 /* Diagnostics of the front connection (backlog A5: the next Connect in the same mstsc
  * shows no waiting screen, a fresh mstsc does): one line per connection with what the
  * client announced, so two connections of one mstsc process can be compared, the names of
- * Save Session Info types, the client's name made safe for the log, and a rate limit for
- * per-PDU lines. Never a secret: of the auto-reconnect cookie only whether it is there
- * and its logon id (the server's session number), never the verifier. libc only
+ * Save Session Info types, the client's name and other client- or broker-supplied strings
+ * made safe for the log (fastrdp_log_safe()), and a rate limit for per-PDU lines. Never a
+ * secret: of the auto-reconnect cookie only whether it is there and its logon id (the
+ * server's session number), never the verifier. libc only
  * (tests/proxy-module/test_frontdiag.c). */
 #ifndef FASTRDP_FRONTDIAG_H
 #define FASTRDP_FRONTDIAG_H
@@ -38,21 +39,36 @@ typedef struct
 	unsigned keyboard_layout;
 } fastrdpFrontInfo;
 
-/* Printable ASCII (0x20-0x7e) of `in`, others as '?', at most FASTRDP_FRONT_NAME - 1 bytes;
- * a double quote becomes '?' as well, so the name cannot end the quoted field. */
-static void fastrdp_front_safe_name(const char* in, char* out, size_t size)
+/* A client- or broker-supplied string for a log line (user names, the broker's error text,
+ * desktop names): printable ASCII (0x20-0x7e) of `in`, every other byte as '?', so it can
+ * neither start a new line nor carry terminal control sequences; at most size - 1 bytes,
+ * NULL is the empty string. Returns out (NULL or size 0: ""). */
+static const char* fastrdp_log_safe(const char* in, char* out, size_t size)
 {
 	size_t n = 0;
+	if (!out || size == 0)
+		return "";
+	for (; in && *in && n + 1 < size; in++)
+	{
+		const unsigned char c = (unsigned char)*in;
+		out[n++] = (c >= 0x20 && c <= 0x7e) ? (char)c : '?';
+	}
+	out[n] = '\0';
+	return out;
+}
+
+/* fastrdp_log_safe() of `in`, at most FASTRDP_FRONT_NAME - 1 bytes; a double quote becomes
+ * '?' as well, so the name cannot end the quoted field. */
+static void fastrdp_front_safe_name(const char* in, char* out, size_t size)
+{
 	if (!out || size == 0)
 		return;
 	if (size > FASTRDP_FRONT_NAME)
 		size = FASTRDP_FRONT_NAME;
-	for (; in && *in && n + 1 < size; in++)
-	{
-		const unsigned char c = (unsigned char)*in;
-		out[n++] = (c >= 0x20 && c <= 0x7e && c != '"') ? (char)c : '?';
-	}
-	out[n] = '\0';
+	(void)fastrdp_log_safe(in, out, size);
+	for (char* c = out; *c; c++)
+		if (*c == '"')
+			*c = '?';
 }
 
 static const char* fastrdp_yes(int v)

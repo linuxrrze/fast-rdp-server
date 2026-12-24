@@ -34,8 +34,8 @@ test-pam:       # needs libpam0g-dev, libcjson-dev, pkg-config
 
 # AllowTlsFrom address lists (fastrdp_addr.h), CredSSP mechanism offers (fastrdp_spnego.h),
 # PAC group SIDs (fastrdp_pac.h), the waiting screen's panel (fastrdp_panel.h) and its code
-# field (fastrdp_code.h) and InputTrace's event classes (fastrdp_inputtrace.h) of the proxy
-# module; gcc only, no FreeRDP
+# field (fastrdp_code.h), InputTrace's event classes (fastrdp_inputtrace.h) and the broker
+# socket's deadline (fastrdp_brokerio.h) of the proxy module; gcc only, no FreeRDP
 test-proxy-module:
 	@$(call with_tool,test-proxy-module,$(CC),mkdir -p build && \
 	  $(CC) -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -o build/test_addr tests/proxy-module/test_addr.c && \
@@ -57,7 +57,9 @@ test-proxy-module:
 	  $(CC) -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -o build/test_gfx tests/proxy-module/test_gfx.c && \
 	  build/test_gfx && \
 	  $(CC) -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -o build/test_logon tests/proxy-module/test_logon.c && \
-	  build/test_logon)
+	  build/test_logon && \
+	  $(CC) -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -o build/test_brokerio tests/proxy-module/test_brokerio.c && \
+	  build/test_brokerio)
 
 test-gpu:
 	cd tests/gpu && python3 -m unittest test_session_report

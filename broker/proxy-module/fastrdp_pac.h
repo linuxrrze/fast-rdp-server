@@ -10,7 +10,9 @@
  * The buffer comes from patches/freerdp/0005 (SECPKG_ATTR_KERBEROS_PAC_LOGON_INFO), which
  * hands it over only from a PAC whose server signature verified with the service key: the
  * KDC wrote it. It is still parsed as untrusted input: every read is bounds-checked, counts
- * must match their arrays, and a buffer that does not parse in full yields nothing.
+ * must match their arrays, and a buffer whose fields do not all parse yields nothing. Bytes
+ * after the last field are not looked at: the object is padded to a multiple of 8 bytes
+ * ([MS-RPCE] 2.2.6.2), and so is the PAC buffer around it ([MS-PAC] 2.3).
  * Groups whose attributes lack SE_GROUP_ENABLED or carry SE_GROUP_USE_FOR_DENY_ONLY are
  * left out. libc only, so that tests/proxy-module/test_pac.c can test it without FreeRDP.
  */
