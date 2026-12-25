@@ -1,0 +1,268 @@
+Package: fastrdp-archive-keyring
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 25
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: misc
+Filename: pool/main/f/fast-rdp-server/fastrdp-archive-keyring_0.7.16+git20261225192953.db689c4~deb13_all.deb
+Size: 14448
+SHA256: d3234c28ad1ffaf4db69bc01eeb21b88b43705e8991a7b05f88480c36b4370ed
+SHA1: 0d25ec1f4937af75c96719c37576be3019f9f63c
+MD5sum: 565ef6372c4f59099e0d5e388229a36f
+Description: OpenPGP key and APT source of the fast-rdp-server repository
+ fastrdp turns a Linux host into a multi-user RDP terminal server.
+ .
+ This package contains the key that signs the fast-rdp-server APT repository
+ (https://linuxrrze.github.io/fast-rdp-server) in /usr/share/keyrings and, when
+ no source for it is configured yet, adds
+ /etc/apt/sources.list.d/fast-rdp-server.sources for this release's stable
+ channel. Download it once from the repository and install it with apt; later
+ key changes then arrive as updates.
+
+Package: fastrdp-broker
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 525
+Depends: libpam-modules, libpam-runtime, libpam0g, openssl, python3 (>= 3.11), systemd, python3:any
+Recommends: krb5-user, libpam-fastrdp-token, libpam-sss
+Suggests: fastrdp-proxy-module, fastrdp-session, fastrdp-webgate
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/fastrdp-broker_0.7.16+git20261225192953.db689c4~deb13_all.deb
+Size: 186404
+SHA256: a634e4381e0034b1ba43a1b53d6b76ce090efe172ca1e853a49e643e562becd2
+SHA1: e91c61d64bb6028ed4c055a1bf1ee9d08eddc2f8
+MD5sum: d911fa29d754cabe9aac2445f2be2ad7
+Description: session broker for the fastrdp multi-user RDP terminal server
+ fastrdp turns a Linux host into a multi-user RDP terminal server:
+ freerdp-proxy3 is the single front end, a session broker decides which
+ back end (xrdp, GNOME Remote Desktop, KRdp) a user gets, and one-time
+ tokens let the back ends accept only broker-approved logins.
+ .
+ This package contains fastrdp-brokerd (Python, standard library only),
+ the fastrdpctl admin command, the systemd unit, the PAM service used for
+ password and account checks, and a default /etc/fastrdp/broker.toml (realm
+ and SSSD domains from the host's krb5.conf and sssd.conf). It also has
+ the TERMSRV keytab helpers: fastrdp-termsrv-check (AES keys for NLA) and
+ fastrdp-termsrv-keytab with a path unit that copies the TERMSRV keys for
+ the proxy whenever Active Directory rotates the machine password, the host
+ check fastrdp-check-host and fastrdp-defaults, which installs the default
+ configuration of the fastrdp packages and keeps local changes on upgrades.
+ .
+ The services are installed disabled; check /etc/fastrdp/broker.toml,
+ then enable fastrdp-brokerd.service (and on AD hosts
+ fastrdp-termsrv-keytab.path). Install fastrdp-server for the whole server.
+
+Package: fastrdp-freerdp3
+Version: 3.35.0-1+build20261224112238~deb13
+Architecture: amd64
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 9124
+Depends: libavcodec61 (>= 7:7.1.6), libavutil59 (>= 7:7.1.6), libc6 (>= 2.34), libcjson1 (>= 1.7.13), libgcc-s1 (>= 3.3), libicu76 (>= 76.1-1~), libk5crypto3 (>= 1.8+dfsg), libkrb5-3 (>= 1.15~beta1), libssl3t64 (>= 3.0.0), libswresample5 (>= 7:7.1.6), libswscale8 (>= 7:7.1.6), libsystemd0, libx11-6 (>= 2:1.2.99.901), libxcursor1 (>> 1.1.2), libxext6, libxfixes3, libxi6 (>= 2:1.2.99.4), libxinerama1 (>= 2:1.1.4), libxkbfile1 (>= 1:1.1.0), libxrandr2 (>= 2:1.5.0), libxrender1 (>= 1:0.9.12), zlib1g (>= 1:1.1.4)
+Homepage: https://www.freerdp.com/
+Priority: optional
+Section: net
+Filename: pool/main/f/fastrdp-freerdp3/fastrdp-freerdp3_3.35.0-1+build20261224112238~deb13_amd64.deb
+Size: 2217448
+SHA256: 6a5cec1365cbfb441ca7ef4e57d7761fc65a77718abc1be4333c3256442f03bc
+SHA1: 7604341d2a24c8b2a1bb2d453ae30a278a2b3fab
+MD5sum: 3f860a907ac4a56fc683f934a6598ee6
+Description: FreeRDP 3 build used by fastrdp (private, in /opt/fastrdp)
+ FreeRDP is a free implementation of the Remote Desktop Protocol.
+ .
+ This is the FreeRDP release that fastrdp is built and tested against, with
+ the fastrdp patches (patches/freerdp in the fast-rdp-server sources) that
+ are not yet in an upstream release. Everything lives under /opt/fastrdp:
+ libraries, freerdp-proxy, the xfreerdp client (H.264 via FFmpeg), headers
+ and pkg-config files (for building the fastrdp proxy module).
+ .
+ It coexists with the distribution's freerdp3 packages, which
+ gnome-remote-desktop and KRdp keep using.
+
+Package: fastrdp-proxy-module
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: amd64
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 314
+Depends: fastrdp-broker (= 0.7.16+git20261225192953.db689c4~deb13), fastrdp-freerdp3 (>= 3.35.0~), fastrdp-freerdp3 (<< 3.35.0+~), systemd | systemd-standalone-sysusers | systemd-sysusers, libc6 (>= 2.38), libcjson1 (>= 1.7.13)
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/fastrdp-proxy-module_0.7.16+git20261225192953.db689c4~deb13_amd64.deb
+Size: 124832
+SHA256: 01ceca3cd84c669ec1a6940fa6fe4181915d8795a6794729eaa39f224250ff02
+SHA1: e79aaa1d5bc8d301310b1154ad21e4dcb79a522f
+MD5sum: b76183db941cc44d55449c53b7f4b8d3
+Description: freerdp-proxy3 module that asks the fastrdp broker
+ fastrdp turns a Linux host into a multi-user RDP terminal server with
+ freerdp-proxy3 as the single front end.
+ .
+ This package contains the proxy module (loaded with "Modules = fastrdp"),
+ which asks fastrdp-brokerd before letting a client in and routes it to its
+ back-end session, plus the fastrdp-proxy.service unit that runs
+ /opt/fastrdp/bin/freerdp-proxy as the unprivileged _fastrdp-proxy user, a
+ default /etc/fastrdp/proxy.ini and fastrdp-front-cert, which creates a
+ self-signed front certificate at the first start when none is there.
+ .
+ The module is built against fastrdp's own FreeRDP build (fastrdp-freerdp3,
+ /opt/fastrdp) and requires exactly that FreeRDP release.
+
+Package: fastrdp-server
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 59
+Depends: ca-certificates, chrony, dbus-user-session, fastrdp-broker (= 0.7.16+git20261225192953.db689c4~deb13), fastrdp-proxy-module (>= 0.7.16+git20261225192953.db689c4~deb13), fastrdp-proxy-module (<< 0.7.16+git20261225192953.db689c4~deb13.1~), fastrdp-session (= 0.7.16+git20261225192953.db689c4~deb13), fastrdp-xrdp, libpam-fastrdp-token (>= 0.7.16+git20261225192953.db689c4~deb13), libpam-fastrdp-token (<< 0.7.16+git20261225192953.db689c4~deb13.1~), nftables, openssl, polkitd, python3
+Recommends: adcli, krb5-user, libnss-sss, libpam-sss, packagekit, realmd, sssd, sssd-kcm, sssd-tools
+Suggests: fastrdp-webgate
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/fastrdp-server_0.7.16+git20261225192953.db689c4~deb13_all.deb
+Size: 18500
+SHA256: 749e11f508baec1965b7f240979f77a24caa1fe8d351c726c7fd7e93726f13f3
+SHA1: 520c0af19b102a4cf54626e95b781599b6342cc2
+MD5sum: 3bb3a4aedc24325a0e59fe0efd37c900
+Description: fastrdp multi-user RDP terminal server (complete host)
+ fastrdp turns a Linux host into a multi-user RDP terminal server:
+ freerdp-proxy3 is the single front end, a session broker decides which
+ back end (xrdp, GNOME Remote Desktop, KRdp) a user gets.
+ .
+ Installing this package sets up the host as the Ansible roles do with their
+ defaults: all fastrdp packages and the base packages, fastrdp-firewall.service
+ (nftables: only the proxy may reach the back-end ports), the back-end ports
+ kept out of the ephemeral range, TCP tuning (BBR), no power actions from RDP
+ sessions (polkit), per-user resource limits, and the Kerberos (KCM, renewable
+ tickets) and SSSD (ticket renewal) client settings. The files in /usr can be
+ overridden with the same name below /etc; those in /etc are fastrdp-defaults
+ files (local changes are kept).
+ .
+ The remaining steps (domain join, desktops, starting the services) are in
+ docs/manual-setup.md; fastrdp-check-host --preflight checks the host first.
+
+Package: fastrdp-session
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 80
+Depends: fastrdp-broker (= 0.7.16+git20261225192953.db689c4~deb13), python3, python3:any
+Recommends: libnotify-bin
+Suggests: pipewire-module-xrdp
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/fastrdp-session_0.7.16+git20261225192953.db689c4~deb13_all.deb
+Size: 24316
+SHA256: 7cfcece076e834cb438bf0892b607569eb93868a0c2766985546cbe1b0a63d9a
+SHA1: 7fbbc68d526bae45f45242c13fb98541fead7692
+MD5sum: 9942913952cf208532b20ba76d6c4308
+Description: session launchers and units for fastrdp back ends
+ fastrdp turns a Linux host into a multi-user RDP terminal server.
+ .
+ This package contains the session side:
+  - startwm.sh for xrdp (starts the desktop chosen by the broker),
+  - the headless Plasma (Wayland) launcher, its unit template and PAM stack,
+  - the KWin virtual-backend drop-in for plasma-kwin_wayland.service,
+  - the wlroots-in-x launcher, clipboard bridge and X session entries for
+    Sway, labwc and Wayfire,
+  - with fastrdp-xrdp: fastrdp's xrdp configuration (xrdp.ini, sesman.ini,
+    gfx.toml, xorg.conf, startwm.sh) and the xrdp-sesman PAM stack that
+    accepts only broker tokens, installed by fastrdp-defaults in place of
+    upstream's versions (local changes are kept),
+  - tgt-notify, started in every desktop session (XDG autostart): a desktop
+    notification before the session's Kerberos login can no longer be
+    renewed (settings: /etc/fastrdp/tgt-notify.conf),
+  - xrdp-audio, started in xrdp sessions (XDG autostart, wlroots-in-x): loads
+    the PipeWire xrdp module of pipewire-module-xrdp, sink-only when the
+    microphone is switched off.
+
+Package: fastrdp-webgate
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 211
+Depends: fastrdp-broker (= 0.7.16+git20261225192953.db689c4~deb13), python3 (>= 3.11), python3-cryptography, systemd | systemd-standalone-sysusers | systemd-sysusers, python3:any
+Recommends: nginx
+Suggests: podman
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/fastrdp-webgate_0.7.16+git20261225192953.db689c4~deb13_all.deb
+Size: 74984
+SHA256: e5a4d483b086b1c62d4593997a382a7976370dd68689a89e00990ef71186a0f3
+SHA1: 8bd60a49447907750bec310bf88c3ca76aec327f
+MD5sum: 533062598461c449f1d074ddd0887b37
+Description: browser access gateway for fastrdp (OIDC login to Guacamole)
+ fastrdp turns a Linux host into a multi-user RDP terminal server.
+ .
+ fastrdp-webgate logs users in with an OpenID Connect provider (for example
+ Keycloak), asks fastrdp-brokerd for a one-time token and hands an encrypted
+ connection to Apache Guacamole, which connects through the fastrdp proxy.
+ .
+ The service is installed disabled; configure /etc/fastrdp/webgate.toml,
+ then enable fastrdp-webgate.service.
+
+Package: fastrdp-xrdp
+Version: 0.10.8+xorgxrdp0.10.5-1+build20261225193107~deb13
+Architecture: amd64
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 3924
+Depends: openssl, xauth, xorg-video-abi-25, xserver-xorg-core (>= 2:21.1.1), systemd | systemd-standalone-sysusers | systemd-sysusers, libavcodec61 (>= 7:7.1.6), libavutil59 (>= 7:7.1.6), libc6 (>= 2.38), libepoxy0 (>= 1.0), libfuse3-4 (>= 3.17.2), libjpeg62-turbo (>= 1.3.1), libmp3lame0 (>= 3.100), libopus0 (>= 1.1), libpam0g (>= 0.99.7.1), libpixman-1-0, libssl3t64 (>= 3.0.0), libx11-6, libx264-164 (>= 2:0.164.3108+git31e19f9), libxfixes3, libxrandr2 (>= 2:1.2.0)
+Recommends: dbus-x11, fuse3, libpam-fastrdp-token
+Conflicts: xorgxrdp, xrdp
+Replaces: xorgxrdp, xrdp
+Provides: xorgxrdp (= 0.10.5), xrdp (= 0.10.8)
+Homepage: https://www.xrdp.org/
+Priority: optional
+Section: net
+Filename: pool/main/f/fastrdp-xrdp/fastrdp-xrdp_0.10.8+xorgxrdp0.10.5-1+build20261225193107~deb13_amd64.deb
+Size: 591948
+SHA256: e816bcfc24f49784862bdc801ec0ac72589d4999716524abc8a3024bf9aba076
+SHA1: 7847f05227a546df35ae022255c7f7a976abd21a
+MD5sum: ab584670ae10441f54a73c20f3a053e7
+Description: xrdp and xorgxrdp as used by fastrdp (FFmpeg H.264 encoder)
+ xrdp is an RDP server for X11 sessions; xorgxrdp is its Xorg driver.
+ .
+ This build replaces the distribution's xrdp and xorgxrdp packages. It
+ carries the fastrdp patches (patches/xrdp in the fast-rdp-server sources:
+ FFmpeg hardware H.264 encoder for VA-API, NVENC and QSV, falling back to
+ x264) and is configured for fastrdp, where xrdp only listens on loopback
+ behind the fastrdp proxy.
+ .
+ The services are installed disabled: configure /etc/xrdp (the fastrdp
+ deployment roles do), then enable xrdp.service and xrdp-sesman.service.
+
+Package: libpam-fastrdp-token
+Source: fast-rdp-server
+Version: 0.7.16+git20261225192953.db689c4~deb13
+Architecture: amd64
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 37
+Depends: libpam-runtime, libc6 (>= 2.38), libcjson1 (>= 1.7.5), libpam0g (>= 1.1.0)
+Multi-Arch: same
+Homepage: https://github.com/linuxrrze/fast-rdp-server
+Priority: optional
+Section: admin
+Filename: pool/main/f/fast-rdp-server/libpam-fastrdp-token_0.7.16+git20261225192953.db689c4~deb13_amd64.deb
+Size: 17356
+SHA256: 0af99fc88a350a3162a430d9cf897fc307ea07d9ac2dc393b4bb8273e07f18c0
+SHA1: 3f4b62a474efccdd8f036964e07b68f58ff8ae60
+MD5sum: b022251ad107751277df3358c247d2ff
+Description: PAM module that accepts one-time fastrdp broker tokens
+ fastrdp turns a Linux host into a multi-user RDP terminal server.
+ .
+ pam_fastrdp_token.so lets a back end such as xrdp-sesman accept only
+ one-time tokens issued by fastrdp-brokerd. When the broker knows the
+ user's password it hands it on to the next module (for example pam_sss),
+ so the session still gets a Kerberos ticket.
+
