@@ -10,7 +10,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
 | FreeRDP | 3.35.0 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
-| xrdp | 0.10.7 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
+| xrdp | 0.10.8 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
 Not vendored:
@@ -259,6 +259,22 @@ the whole daemon after binding); the listener is uid 0 either way, so the broker
 by the X server's uid; fastrdp starts the real Xorg binary as the user (no setuid
 wrapper), so the owners match. Build: CI only (no local build). Not yet checked: an
 X11 login end to end on a lab host.
+
+2026-12-25, xrdp `0.10.8+xorgxrdp0.10.5-1` (security release, 12 advisories; the 0.10.7
+fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p were incomplete): the tarball's sha256
+checked against the upstream watch's download (upstream publishes no checksum file).
+`patches/xrdp/0001` was refreshed: three `xrdp_encoder.c` hunks moved by 2–3 lines, the
+patched code is identical. Upstream's fixes in the sibling encoders (x264: buffer sized
+for the dimensions rounded up to 16; OpenH264: odd-width UV row) do not apply to the
+FFmpeg encoder, which allocates its frame with the rounded size and copies UV rows
+whole. The new crop-rectangle and NV12 size checks are in `gfx_wiretosurface1()`, before
+the encoder call, so they cover it too. Default `xrdp.ini`, `sesman.ini` and `gfx.toml`
+are unchanged; upstream's `startwm.sh` now refuses to start without an X11 session in
+`/usr/share/xsessions`, which does not matter because fastrdp installs its own. Local
+build (Ubuntu 26.04 sandbox, extracted build deps): `build-xrdp.sh` with xorgxrdp 0.10.5,
+`-Werror`, `--enable-ffmpeg`; `patches/xrdp/test/run_test.sh` passes for libx264, the
+fallback from `h264_vaapi` and the no-fallback case. Not checked: a GPU encoder, an X11
+login end to end on a lab host, the package build.
 
 2026-12-07, `3.34.2-1` (bug and regression fix release, about 100 changes): the tarball's
 sha256 matches upstream's published checksum; `fetch.sh` applies the series with

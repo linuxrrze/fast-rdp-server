@@ -198,7 +198,9 @@ pull request**. Items marked *to do* must be done before submitting.
   `0b58308` (2026-12-21): still only those two `configure.ac` hunks fail, because
   upstream's `--enable-nvenc` and `--enable-accel` options now sit where
   `--enable-ffmpeg` goes. On the `v0.10` branch (`e8de51b`, 13 commits after
-  v0.10.7) the patch applies cleanly, so the next 0.10.x needs no refresh.
+  v0.10.7) the patch applied cleanly; 0.10.8 (2026-12-25) then moved three
+  `xrdp_encoder.c` hunks by 2–3 lines, and the patch was refreshed for it. Rechecked
+  2026-12-25 on devel `2d5ae95`: the patch still does not apply.
 - **Relation to `xrdp_accel_assist`** (devel, unreleased; built with
   `--enable-nvenc`, which also turns on `--enable-accel`). That helper encodes with
   NVENC only and takes frames zero-copy from GLX/EGL. This patch encodes inside the

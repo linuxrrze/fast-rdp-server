@@ -1,4 +1,4 @@
-From 587dae0a41684f05c48243955dd01fd7ec92ead9 Mon Sep 17 00:00:00 2001
+From 5da55b27a58c0427420150364a53764be5a48e3b Mon Sep 17 00:00:00 2001
 From: Marcel Ritter <marcel@linux-ng.de>
 Date: Mon, 19 Oct 2026 19:28:16 +0200
 Subject: [PATCH] Add FFmpeg H.264 encoder (VA-API, NVENC, QSV)
@@ -37,7 +37,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 xrdp/xrdp_encoder_ffmpeg.h
 
 diff --git a/configure.ac b/configure.ac
-index 39574be..fe8c66c 100644
+index 41eba62..af5fd48 100644
 --- a/configure.ac
 +++ b/configure.ac
 @@ -173,6 +173,11 @@ AC_ARG_ENABLE(openh264, AS_HELP_STRING([--enable-openh264],
@@ -101,7 +101,7 @@ index f21737f..4270e54 100644
  #define XRDP_H264 1
  #endif
 diff --git a/xrdp/xrdp_encoder.c b/xrdp/xrdp_encoder.c
-index 9178647..2de7d2a 100644
+index 3bceb98..6a40ebc 100644
 --- a/xrdp/xrdp_encoder.c
 +++ b/xrdp/xrdp_encoder.c
 @@ -38,6 +38,10 @@
@@ -153,7 +153,7 @@ index 9178647..2de7d2a 100644
      else if (mm->libh264_loaded && (mm->egfx_flags & XRDP_EGFX_H264) != 0)
      {
          LOG(LOG_LEVEL_INFO,
-@@ -410,7 +427,7 @@ xrdp_encoder_delete(struct xrdp_encoder *self)
+@@ -412,7 +429,7 @@ xrdp_encoder_delete(struct xrdp_encoder *self)
      }
  #endif
  
@@ -162,7 +162,7 @@ index 9178647..2de7d2a 100644
      for (index = 0; index < 16; index++)
      {
          if (self->codec_handle_h264_gfx[index] != NULL)
-@@ -685,7 +702,7 @@ process_enc_rfx(struct xrdp_encoder *self, XRDP_ENC_DATA *enc)
+@@ -688,7 +705,7 @@ process_enc_rfx(struct xrdp_encoder *self, XRDP_ENC_DATA *enc)
  }
  #endif
  
@@ -171,7 +171,7 @@ index 9178647..2de7d2a 100644
  
  /*****************************************************************************/
  static int
-@@ -790,7 +807,7 @@ gfx_wiretosurface1(struct xrdp_encoder *self,
+@@ -793,7 +810,7 @@ gfx_wiretosurface1(struct xrdp_encoder *self,
                     struct xrdp_egfx_bulk *bulk, struct stream *in_s,
                     XRDP_ENC_DATA *enc)
  {

@@ -1,3 +1,13 @@
+fastrdp-xrdp (0.10.8+xorgxrdp0.10.5-1) unstable; urgency=high
+
+  * New upstream release xrdp 0.10.8: security release (12 advisories; the
+    0.10.7 fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p were
+    incomplete). No new features, no configuration changes.
+  * patches/xrdp/0001 (FFmpeg H.264 encoder) refreshed for the new
+    xrdp_encoder.c offsets; the patched code is unchanged.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Fri, 25 Dec 2026 20:24:03 +0100
+
 fastrdp-xrdp (0.10.7+xorgxrdp0.10.5-1) unstable; urgency=high
 
   * New upstream release xrdp 0.10.7: security release (43 CVEs and 4
