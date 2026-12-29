@@ -192,11 +192,11 @@ for s in firefox chromium; do
         hint "a .deb browser (Ansible: fastrdp_firefox_deb: true) or Flathub's Firefox; snap remove $s when unused"
     fi
 done
-if command -v firefox-esr >/dev/null 2>&1 || dpkg-query -W -f='${Version}' firefox 2>/dev/null | grep -qv snap; then
+if command -v firefox-esr >/dev/null 2>&1 || dpkg-query -W -f='${Version}' firefox 2>/dev/null | grep -v snap >/dev/null; then
     ok "Firefox from a .deb installed (uses the system's GSSAPI library and KCM)"
 fi
 if command -v flatpak >/dev/null 2>&1 && flatpak info org.mozilla.firefox >/dev/null 2>&1; then
-    if flatpak info --show-permissions org.mozilla.firefox 2>/dev/null | grep -q 'heim_org.h5l.kcm-socket'; then
+    if flatpak info --show-permissions org.mozilla.firefox 2>/dev/null | grep 'heim_org.h5l.kcm-socket' >/dev/null; then
         ok "Flatpak Firefox can reach the KCM socket"
     else
         warn "Flatpak Firefox without access to /run/.heim_org.h5l.kcm-socket (overridden?)"
@@ -210,7 +210,7 @@ elif command -v firefox >/dev/null 2>&1 || command -v firefox-esr >/dev/null 2>&
     hint "Ansible: fastrdp_browser_spnego_domains: [example.com]"
 fi
 home=$(getent passwd "$U" | cut -d: -f6)
-if [ -n "$home" ] && findmnt -n -T "$home" -o FSTYPE,OPTIONS 2>/dev/null | grep -Eq '^nfs4? .*sec=krb5'; then
+if [ -n "$home" ] && findmnt -n -T "$home" -o FSTYPE,OPTIONS 2>/dev/null | grep -E '^nfs4? .*sec=krb5' >/dev/null; then
     if as_user test -r "$home"; then
         ok "Kerberized NFS home $home readable by the session (rpc.gssd/gssproxy found credentials)"
     else

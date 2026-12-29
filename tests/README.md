@@ -102,10 +102,10 @@ does the same with `ansible-playbook`.
 
 | Test | Regression it catches | Run locally | Dependencies | CI |
 |---|---|---|---|---|
-| `ansible-lint site.yml` (production profile) | Ansible style and safety rules | `make lint` | ansible-lint 26.10.1 | `tests` |
-| shellcheck (session launchers, all test scripts, `third_party/`, `packaging/`, `debian/bin`, the Keycloak kcadm example `docs/examples/keycloak-mfa/fastrdp-mfa-kcadm.sh`) | shell bugs (quoting, unset variables, ...) | `make lint` | shellcheck 0.11 | `tests` |
+| `ansible-lint site.yml` (production profile) | Ansible style and safety rules | `make lint` | ansible-lint 26.11.1 | `tests` |
+| shellcheck (session launchers, all test scripts, `third_party/`, `packaging/`, `debian/bin`, the Keycloak kcadm example `docs/examples/keycloak-mfa/fastrdp-mfa-kcadm.sh`) | shell bugs (quoting, unset variables, ...) | `make lint` | shellcheck 0.12 | `tests` |
 | `packaging/ci/check-build-deps.sh` | vendored Build-Depends lag behind `build-*.sh --deps` | `make lint` | bash | `tests` |
-| actionlint | workflow syntax, expressions, shellcheck of `run:` blocks | `make lint-ci` | actionlint 1.7.7 | `tests` (resolute) |
+| actionlint | workflow syntax, expressions, shellcheck of `run:` blocks | `make lint-ci` | actionlint 1.7.12 | `tests` (resolute) |
 | `tests/docs/check_module_refs.py` | Every `fastrdp_plugin.c:N[-M]` reference in `docs/**/*.md` and `README.md` names a module function as `name()` on the same line and points inside it; the old `module:N` shorthand is refused; self-test with known-bad lines | `make test-docs` (offline) | python3 | `tests` |
 | `tests/docs/test_freerdp_switches.sh` (+ `check_freerdp_switches.py`) | FreeRDP switches in `docs/freerdp-client.md`, `docs/client-guide.md` and `docs/manual-setup.md` that FreeRDP does not have: unknown or deprecated switches, flag/value misuse, unknown `/kerberos:`, `/smartcard-logon:`, `/cert:`, `/sec:`, `/auth-pkg-list:` sub-options, `kdc-url:` given as a URL, undeclared build-dependent switches (`/remoteGuard`); a self-test feeds it known-bad lines first | `make test-docs` (not in `test-all`: downloads the vendored FreeRDP source via `third_party/fetch.sh`; offline with `FASTRDP_SOURCES_CACHE`, `FREERDP_SRC=<tree>` or `FREERDP_HELP_CMD=xfreerdp3`) | python3, curl, patch | `tests` |
 | lintian `--fail-on error` | policy errors in the 3 source packages | see docs/packaging.md | lintian | `vendored`, `build` |

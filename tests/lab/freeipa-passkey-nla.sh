@@ -110,7 +110,7 @@ if [ "$rc" = 124 ]; then
 else
     bad "xfreerdp exited with $rc: $(grep -m 3 -E 'ERROR|error' "$work/rdp.log" | tr '\n' ' ')"
 fi
-klist | grep -qi "TERMSRV/$host" && ok "client holds the TERMSRV ticket it presented" || bad "no TERMSRV ticket in the cache"
+klist | grep -i "TERMSRV/$host" >/dev/null && ok "client holds the TERMSRV ticket it presented" || bad "no TERMSRV ticket in the cache"
 
 step "5. broker log"
 pattern="$user: Kerberos NLA login (principal $user@$realm); second factor skipped"

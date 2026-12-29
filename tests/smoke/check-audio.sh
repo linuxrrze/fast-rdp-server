@@ -45,7 +45,7 @@ else
 fi
 echo "--- user $U (uid $UID_), commands run in $MODE"
 
-installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
+installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep 'ok installed' >/dev/null; }
 
 # ---------------------------------------------------------------- host settings
 rdpsnd=$(sed -n 's/^rdpsnd=//p' /etc/xrdp/xrdp.ini 2>/dev/null | head -1)
@@ -152,7 +152,7 @@ if [ "$kind" = xrdp ] || { [ -z "$kind" ] && has_node xrdp-sink; }; then
     fi
 fi
 if [ "$kind" = gnome ]; then
-    if as_user pactl list short sinks 2>/dev/null | grep -q .; then
+    if as_user pactl list short sinks 2>/dev/null | grep . >/dev/null; then
         ok "a sink exists for gnome-remote-desktop to capture"
     else
         bad "no sink: gnome-remote-desktop has nothing to send (audio out silent)"

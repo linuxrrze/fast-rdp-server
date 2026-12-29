@@ -103,5 +103,5 @@ for want in --enable-x264 "${ffmpeg[@]}"; do
     grep -q -- "$want" <<<"$opts" || { echo "build-xrdp.sh: xrdp lacks $want" >&2; exit 1; }
 done
 [ -e "$destdir$prefix/sbin/xrdp" ] || { echo "build-xrdp.sh: xrdp not installed" >&2; exit 1; }
-find "$destdir" -name xrdpdev_drv.so | grep -q . || { echo "build-xrdp.sh: xorgxrdp not installed" >&2; exit 1; }
+find "$destdir" -name xrdpdev_drv.so | grep . >/dev/null || { echo "build-xrdp.sh: xorgxrdp not installed" >&2; exit 1; }
 echo "xrdp + xorgxrdp installed in $destdir$prefix"

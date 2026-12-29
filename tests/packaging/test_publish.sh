@@ -90,7 +90,7 @@ verify_sigs() {  # InRelease + Release.gpg of every suite, against the published
         gpgv --keyring "$site/fast-rdp-server-archive-keyring.gpg" "$d/InRelease" || return 1
         gpgv --keyring "$site/fast-rdp-server-archive-keyring.gpg" "$d/Release.gpg" "$d/Release" || return 1
         grep -qx 'Hash: SHA512' "$d/InRelease" || return 1
-        gpg --list-packets "$d/Release.gpg" | grep -q 'digest algo 10' || return 1   # SHA512
+        gpg --list-packets "$d/Release.gpg" | grep 'digest algo 10' >/dev/null || return 1   # SHA512
     done
 }
 

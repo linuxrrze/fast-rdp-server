@@ -95,7 +95,7 @@ if [ "${1:-}" = --preflight ]; then
             *) bad "port $port free (used by $who: a distribution xrdp or gnome-remote-desktop?)" ;;
         esac
     done
-    if dpkg-query -W -f='${Status}' fastrdp-server 2>/dev/null | grep -q 'ok installed'; then
+    if dpkg-query -W -f='${Status}' fastrdp-server 2>/dev/null | grep 'ok installed' >/dev/null; then
         ok "fastrdp-server installed"
         chk "nftables fastrdp table loaded (fastrdp-firewall.service)" nft list table inet fastrdp
     else

@@ -79,7 +79,7 @@ for f in bin/freerdp-proxy bin/xfreerdp lib/pkgconfig/freerdp3.pc \
 done
 for f in bin/freerdp-proxy bin/xfreerdp lib/libfreerdp-server-proxy3.so.3; do
     # shellcheck disable=SC2016  # literal $ORIGIN
-    readelf -d "$root/$f" | grep -q '(RPATH).*\$ORIGIN/../lib' \
+    readelf -d "$root/$f" | grep '(RPATH).*\$ORIGIN/../lib' >/dev/null \
         || { echo "build-freerdp.sh: $f has no DT_RPATH \$ORIGIN/../lib" >&2; exit 1; }
 done
 # WITH_GFX_H264 is derived from WITH_VIDEO_FFMPEG; check what the build really did
@@ -92,7 +92,7 @@ grep -q '^#define WITH_GFX_H264' "$build/include/freerdp/config.h" \
 # it stops at the first match, strings gets SIGPIPE, and pipefail fails the check
 strings -a "$root/lib/libwinpr3.so.3" | grep -x JOURNALD >/dev/null \
     || { echo "build-freerdp.sh: WLog journald appender (WINPR_HAVE_JOURNALD_H) is not enabled" >&2; exit 1; }
-readelf -d "$root/lib/libwinpr3.so.3" | grep -q 'NEEDED.*libsystemd' \
+readelf -d "$root/lib/libwinpr3.so.3" | grep 'NEEDED.*libsystemd' >/dev/null \
     || { echo "build-freerdp.sh: libwinpr3 is not linked against libsystemd" >&2; exit 1; }
 if [ ${#webauthn[@]} -gt 0 ]; then
     grep -q '^#define CHANNEL_RDPEWA_CLIENT' "$build/include/freerdp/config.h" \

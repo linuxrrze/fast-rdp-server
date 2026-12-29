@@ -311,7 +311,7 @@ if grep -q '^change: realm WebAuthn passwordless policy: webAuthnPolicyPasswordl
 else
     fail "kcadm script updates the realm without touching attestation or AAGUIDs"
 fi
-has_aaguid() { state | grep -q "\"webAuthnPolicyPasswordlessAcceptableAaguids\": \[\"$AAGUID\"\]"; }
+has_aaguid() { state | grep "\"webAuthnPolicyPasswordlessAcceptableAaguids\": \[\"$AAGUID\"\]" >/dev/null; }
 if has_aaguid; then ok "AAGUID allow-list set by hand kept by the kcadm script (W3)"
 else fail "AAGUID allow-list set by hand kept by the kcadm script"; fi
 fixture set-aaguids "$AAGUID" optional
