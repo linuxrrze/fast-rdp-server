@@ -195,18 +195,3 @@ Description: fastrdp multi-user RDP terminal server (complete host)
  .
  The remaining steps (domain join, desktops, starting the services) are in
  docs/manual-setup.md; fastrdp-check-host --preflight checks the host first.
-
-Package: fastrdp-archive-keyring
-Architecture: all
-Section: misc
-Depends:
- ${misc:Depends},
-Description: OpenPGP key and APT source of the fast-rdp-server repository
- fastrdp turns a Linux host into a multi-user RDP terminal server.
- .
- This package contains the key that signs the fast-rdp-server APT repository
- (https://linuxrrze.github.io/fast-rdp-server) in /usr/share/keyrings and, when
- no source for it is configured yet, adds
- /etc/apt/sources.list.d/fast-rdp-server.sources for this release's stable
- channel. Download it once from the repository and install it with apt; later
- key changes then arrive as updates.

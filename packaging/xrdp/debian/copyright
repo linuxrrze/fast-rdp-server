@@ -15,9 +15,8 @@ Comment: Built from the releases, sha256 values and patch series listed in
  GPL-2+ themselves. The sources stay under the licenses listed below.
  .
  Corresponding source (patched xrdp and xorgxrdp source, packaging, build
- scripts, pristine upstream releases and patches) for every published version:
- https://linuxrrze.github.io/fast-rdp-server/sources/
- and attached to the GitHub releases of fast-rdp-server. Details:
+ scripts) is attached to the same GitHub release as the binary package:
+ https://github.com/linuxrrze/fast-rdp-server/releases. Details:
  docs/licensing.md in the fast-rdp-server sources.
 
 Files: *

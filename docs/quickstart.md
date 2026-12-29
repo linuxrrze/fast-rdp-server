@@ -30,8 +30,8 @@ One host, self-signed certificate, an existing AD, XFCE.
 
 *10 minutes* is the time you spend. With `install method: build` the playbook also
 compiles FreeRDP and xrdp on the host, which takes another 10-20 minutes unattended.
-`apt` skips that, but only once the APT repository is published for your release
-(`scripts/fastrdp-setup` checks and tells you; see [packaging.md](packaging.md)).
+`apt` skips that; it has release packages only, so use it with a checkout of a release
+tag (see [packaging.md](packaging.md#ansible-installing-from-the-repository)).
 
 ### 1. Answer the questions
 
@@ -338,7 +338,7 @@ Browser logins (Guacamole) always use Keycloak's MFA, independent of this choice
 - [ ] Issuer URL exactly as the discovery document reports it (P); ports 443/80 free (P).
 
 **Install method** ([packaging.md](packaging.md))
-- [ ] `apt` (recommended once published): the suite for your release is reachable (P);
+- [ ] `apt` (recommended, with a checkout of a release tag): the suite for your release is reachable (P);
       pin the key with its `sha256:` checksum.
 - [ ] `build`: 4+ vCPUs and 10 GiB free disk help the first run.
 
@@ -423,7 +423,7 @@ and `make lint`.
 | preflight `sudo`: `Timeout (12s) waiting for privilege escalation prompt` (with `-K`) | The host's `sudo` is **sudo-rs** (Ubuntu 26.04 default), which never shows the password prompt Ansible waits for. Use classic sudo, installed next to it: `ansible_become_exe: sudo.ws` under `vars:` in `hosts.yml` (`fastrdp-setup` asks for it when sudo needs a password), or give the SSH user passwordless sudo |
 | preflight `sudo`: `sudo: interactive authentication is required` / `a password is required` | sudo needs a password and none was given: `make preflight INVENTORY=… ANSIBLE_ARGS=-K` (the same for `make deploy`) |
 | Client: `krb5_get_credentials (Server not found in Kerberos database)`; `kvno TERMSRV/<fqdn>` fails; the certificate names another host (e.g. `CN = example.com`) | The server registered its TERMSRV name under a wrong host name. Before 0.4 the roles took Ansible's `fqdn` fact, which comes from a reverse lookup: a PTR record or `/etc/hosts` line pointing at the bare domain gave `TERMSRV/example.com`. Now the inventory name is used (`fastrdp_fqdn`) and preflight fails on a mismatch. Fix the PTR record or `/etc/hosts` (`<address> <fqdn> <short name>`), delete `/etc/fastrdp/front.crt` and `front.key`, deploy again, and remove the wrong name: `adcli update --domain=<domain> --remove-service-principal=TERMSRV/<wrong name>` |
-| `apt` install: 404 for `InRelease` | The APT repository is not published for your release/channel yet: set `install_method` to `build` (re-run `scripts/fastrdp-setup --set install_method=build --force --answers .../setup-answers.json`) or try channel `testing` |
+| `apt` install: 404 for `InRelease` | The host does not reach the APT repository, or its release has no suite there (Debian 13 and Ubuntu 26.04 only): check HTTPS to `linuxrrze.github.io` and `github.com`, or set `install_method` to `build` (re-run `scripts/fastrdp-setup --set install_method=build --force --answers .../setup-answers.json`) |
 | Login accepted, then the session closes | `journalctl -u fastrdp-brokerd -u fastrdp-proxy -u xrdp-sesman -b`; `sudo fastrdpctl status`; is the user in `allow_groups` and allowed by the GPO (`permissive` logs denials in the sssd log)? |
 | Login accepted, then *ERRINFO_CB_DESTINATION_NOT_FOUND*; broker log `home directory /autofs/... of USER does not exist (parent /autofs missing: automount not set up?)` | The directory (AD `unixHomeDirectory`) names a home under an automount root this host does not have. Set up autofs (`fastrdp_autofs: sssd` for directory maps, `files` for your own) or use local homes (`fastrdp_sssd_override_homedir: /home/%u`); preflight samples a user with `-e fastrdp_preflight_user=USER`. [nfs-kerberos-homes.md](nfs-kerberos-homes.md#where-homes-are) |
 | MFA push: client waits, then fails | privacyIDEA unreachable from the host (preflight), no service admin for SSO logins, or the push was not approved within `push_timeout` (60 s) |

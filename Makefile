@@ -1,7 +1,7 @@
 # Developer checks. Integration tests need FreeRDP 3.32+ dev files; see tests/proxy-e2e/.
 # Overview of every test, what it guards and where CI runs it: tests/README.md.
 .PHONY: deb test-xrdp-encoder test-wlroots test test-all test-broker test-webgate test-pam test-gpu \
-	test-scripts test-publish test-ansible test-proxy-module test-e2e test-e2e-nla test-e2e-smartcard \
+	test-scripts test-ansible test-proxy-module test-e2e test-e2e-nla test-e2e-smartcard \
 	test-e2e-smartcard-softhsm test-e2e-journald check-krb5-spnego perf-tools perf-proxy lint lint-ci test-docs upstream-watch \
 	test-keycloak test-prototypes test-lab
 
@@ -9,8 +9,8 @@ test: test-broker test-webgate test-pam test-proxy-module test-gpu test-prototyp
 
 # Everything that runs locally without root (missing tools: SKIP, or FAIL with
 # FASTRDP_TESTS_STRICT=1). Needs libpam0g-dev, libcjson-dev, python3-cryptography, ansible-core,
-# ansible-lint, shellcheck, dpkg-dev, curl, reprepro, gnupg, apt, nodejs (polkit rule test).
-test-all: test test-scripts test-publish test-ansible
+# ansible-lint, shellcheck, dpkg-dev, curl, nodejs (polkit rule test).
+test-all: test test-scripts test-ansible
 
 test-broker:
 	cd broker/brokerd && python3 -m unittest discover -s tests
@@ -69,8 +69,6 @@ test-scripts:   # fetch.sh, upstream-watch.py, build-key.sh, build-xrdp.sh site 
 	tests/packaging/test_upstream_watch.sh
 	tests/packaging/test_build_key.sh
 	tests/packaging/test_ci_scripts.sh
-	tests/packaging/test_publish_gh_pages.sh
-	tests/packaging/test_check_pages_live.sh
 	tests/ansible/test_outdated_packages.sh
 	tests/packaging/test_xrdp_site_config.sh
 	tests/packaging/test_defaults.sh
@@ -81,9 +79,6 @@ test-scripts:   # fetch.sh, upstream-watch.py, build-key.sh, build-xrdp.sh site 
 # GITHUB_TOKEN raises the API rate limit. Exit 1 = something to do.
 upstream-watch:
 	third_party/upstream-watch.py
-
-test-publish:   # packaging/apt/publish.sh + apt-get update; reprepro gnupg dpkg-dev apt
-	tests/packaging/test_publish.sh
 
 test-ansible:   # ansible-core, nodejs; syntax check + role templates rendered and parsed; Keycloak script + sample client (offline)
 	@$(call with_tool,test-ansible,ansible-playbook,cd ansible && ansible-playbook --syntax-check site.yml)
@@ -165,7 +160,7 @@ lint:   # ansible-lint, shellcheck (missing: SKIP, or FAIL with FASTRDP_TESTS_ST
 		third_party/*.sh tests/lib.sh tests/annotate.sh tests/packaging/*.sh tests/keycloak/run.sh tests/lab/*.sh tests/docs/*.sh tests/ansible/*.sh \
 		broker/pam_fastrdp_token/test/run_test.sh docs/examples/keycloak-mfa/fastrdp-mfa-kcadm.sh && \
 	  shellcheck -e SC1090$(comma)SC2015 tests/wlroots/run.sh && \
-	  shellcheck packaging/ci/*.sh packaging/apt/*.sh debian/bin/* broker/sbin/fastrdp-termsrv-* ansible/roles/base/files/*.sh \
+	  shellcheck packaging/ci/*.sh debian/bin/* broker/sbin/fastrdp-termsrv-* ansible/roles/base/files/*.sh \
 		broker/sbin/fastrdp-defaults broker/sbin/fastrdp-front-cert debian/*.postinst debian/*.postrm \
 		packaging/xrdp/debian/fastrdp-xrdp.postinst packaging/xrdp/debian/fastrdp-xrdp.postrm)
 	packaging/ci/check-build-deps.sh

@@ -11,6 +11,7 @@
 #   upstream-version.sh   tag and main versions, pre-release tags refused, a tag must
 #                         match debian/changelog and be on the release branch
 #   make-source-archive.sh  contents, SHA256SUMS, reproducible, refuses build products
+#   check-release-files.sh  every package and the vendored source, before a release
 set -euo pipefail
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/../lib.sh"
@@ -303,4 +304,34 @@ for p in debian/tmp/opt:debian/tmp obj-x86_64-linux-gnu/x:obj-x86_64-linux-gnu \
     output_has "make-source-archive: says why ($product)" "contains build products"
     rm -rf "${fdir:?}/${p#*:}"
 done
+
+# --- check-release-files.sh
+CR=$REPO/packaging/ci/check-release-files.sh
+R=$T/rel
+for cn in resolute trixie; do
+    mkdir -p "$R/$cn"
+    for p in fastrdp-broker fastrdp-freerdp3 fastrdp-proxy-module fastrdp-server fastrdp-session \
+        fastrdp-webgate fastrdp-xrdp libpam-fastrdp-token; do
+        v=1.0-1+build7~$cn
+        mkdir -p "$T/pkg/DEBIAN"
+        printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: x <x@example.com>\nDescription: x\n' \
+            "$p" "$v" > "$T/pkg/DEBIAN/control"
+        dpkg-deb --root-owner-group -b "$T/pkg" "$R/$cn/${p}_${v}_all.deb" >/dev/null
+        case $p in fastrdp-freerdp3|fastrdp-xrdp)
+            mkdir -p "$R/$cn/source/${p}_$v"
+            echo x > "$R/$cn/source/${p}_$v/${p}_$v.source.tar.xz" ;;
+        esac
+    done
+done
+cp "$R/trixie/fastrdp-xrdp_1.0-1+build7~trixie_all.deb" "$R/trixie/fastrdp-xrdp-dbgsym_1.0-1+build7~trixie_all.deb"
+expect_exit 0 "check-release-files: complete (debug symbols ignored)" "$CR" "$R"
+S=$R/trixie/source/fastrdp-xrdp_1.0-1+build7~trixie
+mv "$S" "$T/s"
+expect_exit 1 "check-release-files: vendored package without source" "$CR" "$R"
+output_has "check-release-files: names it" "^trixie: no corresponding source for fastrdp-xrdp_1.0-1[+]build7~trixie "
+mv "$T/s" "$S"
+rm "$R"/resolute/fastrdp-server_*.deb
+expect_exit 1 "check-release-files: missing package" "$CR" "$R"
+output_has "check-release-files: names distro and package" "^resolute: expected exactly one fastrdp-server package"
+expect_exit 2 "check-release-files: usage" "$CR"
 finish

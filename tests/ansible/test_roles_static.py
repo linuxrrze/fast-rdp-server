@@ -310,34 +310,28 @@ class RolesStatic(unittest.TestCase):
         proxy = (ANSIBLE / "roles" / "freerdp_proxy" / "tasks" / "main.yml").read_text()
         self.assertIn("when: not fastrdp_plugin_stamp.stat.exists or fastrdp_freerdp_built is changed", proxy)
 
-    def test_apt_key_follows_the_keyring_package(self):
-        # A downloaded key file is never refreshed (get_url without force), so an extended
-        # expiry or a new signing key would not reach the host: the source is signed by
-        # the key of fastrdp-archive-keyring, which is kept at the latest version.
+    def test_apt_repository_is_deb_repos(self):
+        # https://github.com/linuxrrze/deb-repos: apt's mirror method, one suite per release
         repo = (ANSIBLE / "roles" / "base" / "tasks" / "apt_repo.yml").read_text()
-        self.assertIn("fastrdp_apt_packaged_key: /usr/share/keyrings/fast-rdp-server-archive-keyring.asc", repo)
-        self.assertEqual((REPO / "debian" / "fastrdp-archive-keyring.install").read_text().split(),
-                         ["packaging/apt/fast-rdp-server-archive-keyring.asc", "usr/share/keyrings/"])
-        keyring = repo.split("- name: APT repository - keyring package", 1)[1].split("\n    - name:", 1)[0]
-        self.assertIn("name: fastrdp-archive-keyring\n", keyring)
-        self.assertIn("state: latest\n", keyring)
-        # bootstrap: download, source, lists, then the package, then the packaged key
-        order = ["- name: APT repository - signing key (bootstrap", "- name: APT repository - source\n",
-                 "- name: APT repository - refresh package lists", "- name: APT repository - keyring package",
-                 "- name: APT repository - source signed by the packaged key",
-                 "- name: APT repository - no downloaded key next to the packaged one"]
-        self.assertEqual([repo.index(o) for o in order], sorted(repo.index(o) for o in order))
-        download = repo.split(order[0], 1)[1].split("\n    - name:", 1)[0]
-        self.assertIn("when: fastrdp_apt_bootstrap\n", download)
+        defaults = (ANSIBLE / "roles" / "base" / "defaults" / "main.yml").read_text()
+        self.assertIn("\nfastrdp_apt_repo_url: https://linuxrrze.github.io/deb-repos/fast-rdp-server\n", defaults)
+        self.assertIn('\nfastrdp_apt_uri: "mirror+{{ fastrdp_apt_repo_url }}/mirrors.txt"\n', defaults)
+        self.assertIn('\nfastrdp_apt_suite: "{{ ansible_facts.distribution_release }}"\n', defaults)
+        self.assertRegex(defaults, r"(?m)^fastrdp_apt_key_refresh: false$")
+        download = repo.split("- name: APT repository - signing key\n", 1)[1].split("\n- name:", 1)[0]
         self.assertIn('force: "{{ fastrdp_apt_key_refresh | bool }}"', download)
         self.assertIn('checksum: "{{ fastrdp_apt_key_checksum | default(omit, true) }}"', download)
-        self.assertRegex((ANSIBLE / "roles" / "base" / "defaults" / "main.yml").read_text(),
-                         r"(?m)^fastrdp_apt_key_refresh: false$")
-        # the keyring package's postinst leaves the role's source alone (same file name)
-        self.assertIn('[ ! -e "$SOURCES" ]', (REPO / "debian" / "fastrdp-archive-keyring.postinst").read_text())
-        self.assertIn("SOURCES=$DPKG_ROOT/etc/apt/sources.list.d/fast-rdp-server.sources",
-                      (REPO / "debian" / "fastrdp-archive-keyring.postinst").read_text())
-        self.assertIn("dest: /etc/apt/sources.list.d/fast-rdp-server.sources", repo)
+        dest = re.search(r"dest: (\S+)", download).group(1)
+        self.assertIn(f"Signed-By: {dest}\n", repo)
+        # the former repository goes only after its source is replaced, before the lists
+        order = ["- name: APT repository - signing key\n", "- name: APT repository - source\n",
+                 "- name: APT repository - former keyring package", "- name: APT repository - former downloaded key",
+                 "- name: APT repository - refresh package lists"]
+        self.assertEqual([repo.index(o) for o in order], sorted(repo.index(o) for o in order))
+        # nothing in the repository still points at the former one
+        for path in (REPO / "scripts" / "fastrdp-setup", REPO / "README.md", REPO / "docs" / "manual-setup.md",
+                     REPO / "docs" / "packaging.md", REPO / "debian" / "control"):
+            self.assertNotIn("github.io/fast-rdp-server", path.read_text(), str(path))
 
     def test_generated_secrets_are_complete_or_absent(self):
         web = (ANSIBLE / "roles" / "web_gateway" / "tasks" / "web.yml").read_text()

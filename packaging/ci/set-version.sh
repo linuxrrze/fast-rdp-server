@@ -6,16 +6,16 @@
 #   packaging/ci/set-version.sh <upstream-version> <distribution> <suffix> [<build>]
 #
 #   upstream-version  fast-rdp-server: 1.2.3 (stable, tag v1.2.3) or
-#                     1.2.3+git20261019120000.abc1234 (testing, main);
+#                     1.2.3+git20261019120000.abc1234 (builds of main);
 #                     vendored packages: their changelog version, e.g. 3.32.2-1
 #   distribution      changelog distribution: resolute, trixie, ...
 #   suffix            per-distro suffix: ubuntu26.04, deb13, ... appended with "~",
-#                     which sorts below everything else (stable < testing < next release)
+#                     which sorts below everything else (release < main < next release)
 #   build             vendored packages only: the time of this build (digits, CI: UTC
 #                     %Y%m%d%H%M%S), appended as "+build<build>" before the suffix
 #
 # The resulting version <upstream-version>[+build<build>]~<suffix> differs per distro, so
-# both builds can share one pool in the APT repository.
+# both builds can be attached to one GitHub release.
 #
 # <build>: a vendored package is rebuilt for the same changelog version whenever a build
 # dependency changed in the distribution (docs/packaging.md "CI"). The rebuild must be a

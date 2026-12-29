@@ -1,97 +1,67 @@
----
 # fastrdp APT repository (fastrdp_install_method: apt), see docs/packaging.md.
-- name: APT repository - known channel
+- name: APT repository - no testing channel any more
   ansible.builtin.assert:
-    that: fastrdp_apt_channel in ['stable', 'testing']
-    fail_msg: "fastrdp_apt_channel must be stable or testing, not {{ fastrdp_apt_channel }}"
+    that: fastrdp_apt_channel | default('stable') == 'stable'
+    fail_msg: >-
+      fastrdp_apt_channel is {{ fastrdp_apt_channel | default('') }}, but the APT repository has
+      release packages only: remove the variable, or use fastrdp_install_method: build for a
+      checkout of main (docs/packaging.md).
+    quiet: true
 
-# The repository's key comes from its fastrdp-archive-keyring package
-# (/usr/share/keyrings), kept at the latest version: an extended expiry date or a new
-# signing key then arrives as a package update, signed with the key the host has. The
-# download of fastrdp_apt_key_url is only the bootstrap for a host without that package
-# (a downloaded file is never refreshed by itself), and again with
-# fastrdp_apt_key_refresh for a host whose packaged key is out of date.
-- name: APT repository - key and source
-  vars:
-    fastrdp_apt_packaged_key: /usr/share/keyrings/fast-rdp-server-archive-keyring.asc
-    fastrdp_apt_bootstrap_key: /etc/apt/keyrings/fast-rdp-server.asc
-    fastrdp_apt_bootstrap: "{{ fastrdp_apt_key_refresh | bool or not fastrdp_apt_keyring_key.stat.exists }}"
-    fastrdp_apt_source_text: |
+- name: APT repository - keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The key of all repositories of deb-repos, under the file name its README uses.
+- name: APT repository - signing key
+  ansible.builtin.get_url:
+    url: "{{ fastrdp_apt_key_url }}"
+    dest: /etc/apt/keyrings/deb-repos.asc
+    checksum: "{{ fastrdp_apt_key_checksum | default(omit, true) }}"
+    force: "{{ fastrdp_apt_key_refresh | bool }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: fastrdp_apt_key
+
+# Same file name as for the project's former own repository: replaces that source.
+- name: APT repository - source
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/fast-rdp-server.sources
+    content: |
       # Ansible managed (fast-rdp-server): local changes are overwritten
       Types: deb
-      URIs: {{ fastrdp_apt_repo_url }}
+      URIs: {{ fastrdp_apt_uri }}
       Suites: {{ fastrdp_apt_suite }}
       Components: main
       Architectures: amd64
-      Signed-By: {{ fastrdp_apt_signed_by }}
-  block:
-    - name: APT repository - key of the keyring package
-      ansible.builtin.stat:
-        path: "{{ fastrdp_apt_packaged_key }}"
-      register: fastrdp_apt_keyring_key
+      Signed-By: /etc/apt/keyrings/deb-repos.asc
+    owner: root
+    group: root
+    mode: "0644"
+  register: fastrdp_apt_source
 
-    - name: APT repository - keyring directory
-      ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-      when: fastrdp_apt_bootstrap
+# Up to 0.7.16: key and source of the project's own repository. The package's purge leaves
+# the source above alone (it removes only the file its postinst wrote).
+- name: APT repository - former keyring package
+  ansible.builtin.apt:
+    name: fastrdp-archive-keyring
+    state: absent
+    purge: true
 
-    - name: APT repository - signing key (bootstrap, before the keyring package)
-      ansible.builtin.get_url:
-        url: "{{ fastrdp_apt_key_url }}"
-        dest: "{{ fastrdp_apt_bootstrap_key }}"
-        checksum: "{{ fastrdp_apt_key_checksum | default(omit, true) }}"
-        force: "{{ fastrdp_apt_key_refresh | bool }}"
-        owner: root
-        group: root
-        mode: "0644"
-      when: fastrdp_apt_bootstrap
-      register: fastrdp_apt_key
+- name: APT repository - former downloaded key
+  ansible.builtin.file:
+    path: /etc/apt/keyrings/fast-rdp-server.asc
+    state: absent
 
-    - name: APT repository - source
-      ansible.builtin.copy:
-        dest: /etc/apt/sources.list.d/fast-rdp-server.sources
-        content: "{{ fastrdp_apt_source_text }}"
-        owner: root
-        group: root
-        mode: "0644"
-      vars:
-        fastrdp_apt_signed_by: "{{ fastrdp_apt_bootstrap_key if fastrdp_apt_bootstrap else fastrdp_apt_packaged_key }}"
-      register: fastrdp_apt_source
-
-    - name: APT repository - refresh package lists  # noqa: no-handler - the next roles install from it
-      ansible.builtin.apt:
-        update_cache: true
-      when: fastrdp_apt_key is changed or fastrdp_apt_source is changed
-
-    # Its postinst adds no source of its own (the one above names the repository).
-    - name: APT repository - keyring package (key updates)  # noqa: package-latest - this is how a changed key reaches the host
-      ansible.builtin.apt:
-        name: fastrdp-archive-keyring
-        state: latest
-        update_cache: true
-        cache_valid_time: 3600
-
-    # Check mode installs nothing: the packaged key of a new host is not there yet.
-    - name: APT repository - source signed by the packaged key
-      ansible.builtin.copy:
-        dest: /etc/apt/sources.list.d/fast-rdp-server.sources
-        content: "{{ fastrdp_apt_source_text }}"
-        owner: root
-        group: root
-        mode: "0644"
-      vars:
-        fastrdp_apt_signed_by: "{{ fastrdp_apt_packaged_key }}"
-      when: fastrdp_apt_bootstrap and not ansible_check_mode
-
-    - name: APT repository - no downloaded key next to the packaged one
-      ansible.builtin.file:
-        path: "{{ fastrdp_apt_bootstrap_key }}"
-        state: absent
-      when: not ansible_check_mode or fastrdp_apt_keyring_key.stat.exists
+- name: APT repository - refresh package lists  # noqa: no-handler - the next roles install from it
+  ansible.builtin.apt:
+    update_cache: true
+  when: fastrdp_apt_key is changed or fastrdp_apt_source is changed
 
 # The roles come from the checkout, the packages from the repository: installed fastrdp
 # packages older than these roles are upgraded here (later roles only install missing ones),
@@ -167,9 +137,8 @@
           Still older than these roles after the upgrade:
           {% for p in still %}{{ p[1] }} {{ p[2] }} (needs {{ p[3] }}){{ '.' if loop.last else ',' }} {% endfor %}
           The {{ fastrdp_apt_suite }} suite of {{ fastrdp_apt_repo_url }} has no newer version yet
-          (release not published, or not live on GitHub Pages yet: the pages workflow of the
-          repository waits up to 15 minutes for it and fails if it does not go live).
-          Retry later, use channel testing for a checkout of main, or check out the tag of the
-          installed version (git checkout v<version>).
+          (it adds a new release within about 3 hours, and has release packages only). Retry
+          later, check out the tag of the installed version (git checkout v<version>), or use
+          fastrdp_install_method: build for a checkout of main.
         quiet: true
       when: fastrdp_outdated_after is not skipped

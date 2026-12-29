@@ -65,7 +65,6 @@ Do not repeat these steps; the rest of this guide covers what the packages leave
 | `libpam-fastrdp-token` | `pam_fastrdp_token.so` |
 | `fastrdp-session` | `/usr/libexec/fastrdp/*` (`startwm.sh`, Plasma and wlroots launchers), `fastrdp-plasma@.service`, `/etc/pam.d/fastrdp-session`, KWin user drop-in, `/usr/share/xsessions/fastrdp-{sway,labwc,wayfire}.desktop`, the Kerberos login reminder `/usr/libexec/fastrdp/tgt-notify` with `/etc/xdg/autostart/fastrdp-tgt-notify.desktop`; with `fastrdp-xrdp` the fastrdp-defaults files `/etc/xrdp/{xrdp.ini,sesman.ini,gfx.toml,startwm.sh}`, `/etc/X11/xrdp/xorg.conf` and the token-only `/etc/pam.d/xrdp-sesman` |
 | `fastrdp-xrdp` | xrdp + xorgxrdp (replaces the distribution `xrdp`/`xorgxrdp`), units (disabled), user `xrdp`; `postinst` creates `/etc/xrdp/cert.pem`, `/etc/xrdp/key.pem` (`root:xrdp 0640`) and `rsakeys.ini`; upstream's versions of the site configuration in `/usr/share/fastrdp-xrdp/default-config/` |
-| `fastrdp-archive-keyring` | the repository's signing key in `/usr/share/keyrings`, and `/etc/apt/sources.list.d/fast-rdp-server.sources` if no source names the repository yet |
 | `fastrdp-webgate` | web gateway code and unit (disabled), user `_fastrdp-web` |
 
 Every daemon except `fastrdp-firewall` is installed **disabled and stopped**.
@@ -119,32 +118,37 @@ KDCs (needs `dig`, `apt install bind9-dnsutils`), time synchronisation and that 
 
 ## 2. Packages
 
-The keyring package adds the repository's key and an APT source for this release's
-stable channel (`<codename>-stable`; `-testing` follows `main`, change `Suites:` in
-`/etc/apt/sources.list.d/fast-rdp-server.sources`):
+The packages come from the APT repository
+[deb-repos](https://github.com/linuxrrze/deb-repos), one suite per distribution release
+(`trixie`, `resolute`). Get its key and check the fingerprint
+(`0D5C 3467 BA67 E221 D6E5  979F 6FD2 1624 8732 A014`):
 
 ```sh
 apt install curl
-curl -fsSLO https://linuxrrze.github.io/fast-rdp-server/fastrdp-archive-keyring.deb
-apt install ./fastrdp-archive-keyring.deb
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
+gpg --show-keys /etc/apt/keyrings/deb-repos.asc
+```
+
+`/etc/apt/sources.list.d/fast-rdp-server.sources` (on Ubuntu 26.04 `Suites: resolute`):
+
+```
+Types: deb
+URIs: mirror+https://linuxrrze.github.io/deb-repos/fast-rdp-server/mirrors.txt
+Suites: trixie
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/deb-repos.asc
+```
+
+```sh
 apt update
 apt install fastrdp-server             # fastrdp-webgate too for web access (15.2)
 fastrdp-check-host --preflight
 ```
 
-By hand instead of the keyring package ([packaging.md](packaging.md#client-setup)):
-the key from `https://linuxrrze.github.io/fast-rdp-server/fast-rdp-server-archive-keyring.asc`
-in `/etc/apt/keyrings/fast-rdp-server.asc` (compare the fingerprint with
-`gpg --show-keys`), and `/etc/apt/sources.list.d/fast-rdp-server.sources`:
-
-```
-Types: deb
-URIs: https://linuxrrze.github.io/fast-rdp-server
-Suites: resolute-stable
-Components: main
-Architectures: amd64
-Signed-By: /etc/apt/keyrings/fast-rdp-server.asc
-```
+A host that still uses the project's former own repository (up to 0.7.16) gets no more
+updates from it: [packaging.md](packaging.md#moving-from-the-former-repository).
 
 `apt install fastrdp-server` also installs chrony, nftables, openssl, polkitd and the
 recommended directory packages of section 3.1, and enables chrony. Check:

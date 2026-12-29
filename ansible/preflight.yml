@@ -49,10 +49,9 @@
     preflight_key_src: "{{ fastrdp_front_key_src | default('') }}"
     preflight_install_method: "{{ fastrdp_install_method | default(preflight_role_defaults.fastrdp_install_method) }}"
     preflight_apt_repo_url: "{{ fastrdp_apt_repo_url | default(preflight_role_defaults.fastrdp_apt_repo_url) }}"
-    preflight_apt_channel: "{{ fastrdp_apt_channel | default(preflight_role_defaults.fastrdp_apt_channel) }}"
-    # Same expressions as the base role defaults (fastrdp_apt_suite, fastrdp_apt_key_url).
-    preflight_apt_suite: "{{ fastrdp_apt_suite | default(ansible_facts.distribution_release ~ '-' ~ preflight_apt_channel) }}"
-    preflight_apt_key_url: "{{ fastrdp_apt_key_url | default(preflight_apt_repo_url ~ '/fast-rdp-server-archive-keyring.asc') }}"
+    # Same expression as the base role default (fastrdp_apt_suite).
+    preflight_apt_suite: "{{ fastrdp_apt_suite | default(ansible_facts.distribution_release) }}"
+    preflight_apt_key_url: "{{ fastrdp_apt_key_url | default(preflight_role_defaults.fastrdp_apt_key_url) }}"
     preflight_web_enabled: "{{ fastrdp_web_enabled | default(preflight_role_defaults.fastrdp_web_enabled) | bool }}"
     preflight_web_issuer: "{{ fastrdp_web_oidc_issuer | default(preflight_role_defaults.fastrdp_web_oidc_issuer) | regex_replace('/+$', '') }}"
     preflight_web_ca_src: "{{ fastrdp_web_oidc_ca_src | default(preflight_role_defaults.fastrdp_web_oidc_ca_src) }}"
@@ -1231,8 +1230,8 @@
              'status': ('FAIL' if bad else 'PASS') if preflight_install_method == 'apt' else 'PASS',
              'detail': ('apt: ' ~ (bad | map(attribute='item') | join(', ') ~ ' not reachable' if bad else 'suite ' ~ preflight_apt_suite ~ ' found'))
                        if preflight_install_method == 'apt' else 'build: FreeRDP and xrdp are compiled on the host (10-20 min first run)',
-             'fix': 'the repository may not be published for ' ~ preflight_apt_suite ~ ' yet: use fastrdp_install_method: build, '
-                    ~ 'or fastrdp_apt_channel: testing; check HTTPS from the host'}] }}
+             'fix': 'the repository has suites for Debian 13 (trixie) and Ubuntu 26.04 (resolute): check HTTPS from the host, '
+                    ~ 'or use fastrdp_install_method: build'}] }}
 
     - name: Check the RDP certificate on the admin machine
       ansible.builtin.shell:

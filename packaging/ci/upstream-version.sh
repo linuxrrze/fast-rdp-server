@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Marcel Ritter <marcel@linux-ng.de>
 # Print the upstream version for a CI build.
-#   tag v1.2.3            -> 1.2.3                                       (stable)
-#   anything else (main)  -> <changelog version>+git<UTC commit time>.<sha7>  (testing)
+#   tag v1.2.3            -> 1.2.3                                       (release)
+#   anything else (main)  -> <changelog version>+git<UTC commit time>.<sha7>  (CI artifacts only)
 # Uses GITHUB_REF_TYPE / GITHUB_REF_NAME / GITHUB_SHA when set (GitHub Actions).
 #
-# A tag build becomes the stable channel, so the tag must be the release it names: it
+# A tag build becomes the GitHub release, so the tag must be the release it names: it
 # equals the debian/changelog version (the roles read their version from there), and the
 # commit that is checked out (HEAD) is on the release branch, FASTRDP_RELEASE_BRANCH
 # (default origin/main; CI fetches it first). Anything else: exit 2, nothing is built.

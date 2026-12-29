@@ -5,7 +5,7 @@
 # fastrdp-defaults (broker/sbin) and the maintainer scripts that call it, against a
 # DPKG_ROOT laid out as the packages install it: defaults installed where missing,
 # upstream's xrdp files replaced in either package order, unchanged files updated and
-# changed ones kept on upgrades, purge, the fastrdp-server and keyring scripts.
+# changed ones kept on upgrades, purge, the fastrdp-server scripts.
 set -euo pipefail
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/../lib.sh"
@@ -142,26 +142,4 @@ check "no sssd snippet without sssd" test ! -e "$R4/etc/sssd/conf.d/50-fastrdp.c
 mkdir -p "$R4/usr/sbin" && : > "$R4/usr/sbin/sssd"
 check "server trigger after sssd" run "$R4" fastrdp-server.postinst triggered /usr/sbin/sssd
 check "sssd snippet 0600" test "$(mode "$R4/etc/sssd/conf.d/50-fastrdp.conf")" = 600
-
-# --- fastrdp-archive-keyring: APT source unless one exists, removed on purge if ours
-R5=$T/e
-mkdir -p "$R5/etc/apt/sources.list.d"
-printf 'ID=debian\nVERSION_CODENAME=trixie\n' > "$R5/etc/os-release"
-check "keyring postinst" run "$R5" fastrdp-archive-keyring.postinst configure
-S=$R5/etc/apt/sources.list.d/fast-rdp-server.sources
-check "sources: trixie-stable" grep -qx "Suites: trixie-stable" "$S"
-check "sources: packaged key" grep -qx "Signed-By: /usr/share/keyrings/fast-rdp-server-archive-keyring.asc" "$S"
-check "keyring purge" run "$R5" fastrdp-archive-keyring.postrm purge
-check "own sources file removed" test ! -e "$S"
-echo "deb [signed-by=/x] https://linuxrrze.github.io/fast-rdp-server trixie-stable main" > "$R5/etc/apt/sources.list.d/own.list"
-check "keyring postinst with an own source" run "$R5" fastrdp-archive-keyring.postinst configure
-check "no second source" test ! -e "$S"
-rm "$R5/etc/apt/sources.list.d/own.list"
-printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' > "$R5/etc/os-release"
-check "keyring postinst on an unsupported release" run "$R5" fastrdp-archive-keyring.postinst configure
-output_has "says why" "no packages for 'noble'"
-check "packaged key is the repository's signing key" \
-    bash -c 'command -v gpg >/dev/null || exit 0
-             gpg --show-keys --with-colons "$1" | grep -q "^fpr:::::::::D226CF9C3D771BBE86746D88F7930BCDA7F642DD:"' \
-    _ "$REPO/packaging/apt/fast-rdp-server-archive-keyring.asc"
 finish

@@ -131,7 +131,6 @@ class SetupTestCase(unittest.TestCase):
             "web_oidc_issuer": "https://sso.corp.example.com/realms/corp",
             "web_oidc_client_id": "fastrdp",
             "install_method": "apt",
-            "apt_channel": "stable",
             "apt_key_checksum": "sha256:" + "ab" * 32,
             "tls": "provided",
             "tls_cert": str(self.cert),
@@ -224,7 +223,7 @@ class TestGeneratedInventory(SetupTestCase):
         for k, v in expect.items():
             self.assertEqual(main.get(k), v, k)
         # equal to the role defaults -> not written
-        for k in ("fastrdp_apt_channel", "fastrdp_web_public_url", "fastrdp_web_oidc_ca_src",
+        for k in ("fastrdp_web_public_url", "fastrdp_web_oidc_ca_src",
                   "fastrdp_ad_gpo_access_control"):
             self.assertNotIn(k, main)
         self.assertIn("--ask-become-pass", out)
@@ -344,7 +343,8 @@ class TestRoleConsistency(unittest.TestCase):
             produced |= set(re.findall(r"register:\s*(fastrdp_[a-z0-9_]+)", t))
             produced |= set(re.findall(r"^\s+(fastrdp_[a-z0-9_]+):\s", t, re.M))   # set_fact keys
         # python packages, nft table; the error of the Keycloak code check's Deny access step
-        not_variables = {"fastrdp_broker", "fastrdp_web", "fastrdp_webgate", "fastrdp_no_otp"}
+        not_variables = {"fastrdp_apt_channel",   # former variable, refused by the base role
+                         "fastrdp_broker", "fastrdp_web", "fastrdp_webgate", "fastrdp_no_otp"}
         self.assertEqual(used - defaults - produced - not_variables, set(),
                          "roles use these without a default; add them to roles/common/defaults")
         checks = (ROLES / "common/tasks/main.yml").read_text()
@@ -495,6 +495,10 @@ class TestValidation(SetupTestCase):
         self.assertIn(fragment, err)
         self.assertFalse(self.out.exists())
 
+    def test_answers_saved_before_0_7_17(self):
+        inv, _out = self.generate(dict(LAB, install_method="apt", apt_channel="stable"))
+        self.assertIn("fastrdp_install_method: apt", (inv / "group_vars" / "all" / "main.yml").read_text())
+
     def test_rejections(self):
         self.assert_rejected(dict(LAB, hosts="rdp1"), "not a fully qualified host name")
         self.assert_rejected(dict(LAB, desktops="xfce,kde"), "unknown desktop 'kde'")
@@ -511,6 +515,8 @@ class TestValidation(SetupTestCase):
         self.assert_rejected(dict(LAB, tls="provided", tls_cert=str(self.key), tls_key=str(self.key)),
                              "not a PEM certificate")
         self.assert_rejected(dict(LAB, install_method="apt", apt_key_checksum="md5:00"), "sha256:<64 hex digits>")
+        # answers saved before 0.7.17
+        self.assert_rejected(dict(LAB, install_method="apt", apt_channel="testing"), "no testing channel any more")
         self.assert_rejected(dict(LAB, name="lab"), "shipped example")
         self.assert_rejected(dict(LAB, lan_networks="10.1.2.3/8"), "invalid network '10.1.2.3/8'")
         self.assert_rejected(dict(LAB, lan_networks=["office"]), "invalid network 'office'")

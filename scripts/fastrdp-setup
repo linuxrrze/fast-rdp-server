@@ -39,7 +39,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 ANSIBLE_DIR = REPO / "ansible"
-APT_REPO_URL = "https://linuxrrze.github.io/fast-rdp-server"
+APT_REPO_URL = "https://linuxrrze.github.io/deb-repos/fast-rdp-server"
 SUPPORTED_SUITES = ("resolute", "trixie")      # Ubuntu 26.04, Debian 13
 
 X11_DESKTOPS = ["xfce", "mate", "cinnamon", "lxqt", "plasma-x11"]
@@ -51,7 +51,6 @@ ALL_DESKTOPS = X11_DESKTOPS + WAYLAND_DESKTOPS + WLROOTS_DESKTOPS
 # scripts/tests/test_fastrdp_setup.py checks that they still match the roles.
 ROLE_DEFAULTS = {
     "fastrdp_install_method": "build",
-    "fastrdp_apt_channel": "stable",
     "fastrdp_apt_key_checksum": "",
     "fastrdp_ad_gpo_access_control": "permissive",
     "fastrdp_termsrv_keytab_src": "",
@@ -99,7 +98,6 @@ VARIABLES = [
      "AD GPO logon right 'Allow log on through Remote Desktop Services'"),
     ("installation", "fastrdp_install_method", "build",
      "apt = packages from the fastrdp APT repository, build = compile on the host"),
-    ("installation", "fastrdp_apt_channel", "stable", "stable = release tags, testing = main branch"),
     ("installation", "fastrdp_apt_key_checksum", "", "pin the repository key"),
     ("front-end", "fastrdp_listen_port", 3389, "RDP port of the fastrdp proxy"),
     ("front-end", "fastrdp_front_cert_src", "",
@@ -493,7 +491,7 @@ def probe_apt_repo(url=APT_REPO_URL, timeout=5):
     """True if the APT repository has a suite for a supported release."""
     for suite in SUPPORTED_SUITES:
         try:
-            req = urllib.request.Request(f"{url}/dists/{suite}-stable/InRelease", method="HEAD")
+            req = urllib.request.Request(f"{url}/dists/{suite}/InRelease", method="HEAD")
             with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 (fixed https URL)
                 if r.status == 200:
                     return True
@@ -824,11 +822,9 @@ QUESTIONS = [
     Q("install_method", "Install method: apt (packages, recommended) / build (compile on the host)",
       v_choice("apt", "build"), _default_install_method,
       help="apt installs signed packages from " + APT_REPO_URL + "\n"
-           "(no compiler on the host, fast, updates via apt). It is the recommended method\n"
-           "once the repository is published for your release. build compiles FreeRDP and xrdp\n"
-           "on the host from this checkout (slower; needed for local changes)."),
-    Q("apt_channel", "APT channel: stable (releases) / testing (main branch)", v_choice("stable", "testing"),
-      "stable", when=lambda a: a.get("install_method") == "apt"),
+           "(no compiler on the host, fast, updates via apt): the recommended method for a\n"
+           "checkout of a release. build compiles FreeRDP and xrdp on the host from this\n"
+           "checkout (slower; needed for local changes and for main)."),
     Q("apt_key_checksum", "Repository key checksum sha256:<hex> (empty = trust the HTTPS download)",
       v_checksum, "", when=lambda a: a.get("install_method") == "apt", ask=_is_prod),
     Q("tls", "RDP certificate: self-signed (lab) / provided (PEM files)", v_choice("self-signed", "provided"),
@@ -956,6 +952,11 @@ def resolve(given, interactive, env=os.environ, last=None, stream_in=None, strea
     existing: callable(name) -> the inventory directory if it exists, else None (interactive
     runs without --force: confirm_inventory())."""
     asks = {"stream_in": stream_in or sys.stdin, "stream_out": stream_out or sys.stderr}
+    # answers saved before 0.7.17; the APT repository has release packages only
+    if given.get("apt_channel", "stable") != "stable":
+        raise SetupError("apt_channel: the APT repository has no testing channel any more; "
+                         "remove the answer, or use install_method build for a checkout of main")
+    given = {k: v for k, v in given.items() if k != "apt_channel"}
     unknown = set(given) - QUESTION_KEYS - EXTRA_KEYS
     if unknown:
         raise SetupError("unknown answer key(s): " + ", ".join(sorted(unknown)))
@@ -966,8 +967,8 @@ def resolve(given, interactive, env=os.environ, last=None, stream_in=None, strea
         print("Checking the fastrdp APT repository ...", file=sys.stderr)
         a["_apt_probe"] = probe_apt_repo()
         if not a["_apt_probe"]:
-            print("  not published yet (or not reachable): defaulting to build.\n"
-                  "  Once it is published, apt is the recommended install method.", file=sys.stderr)
+            print("  not reachable: defaulting to build. apt is the recommended install method for\n"
+                  "  a checkout of a release.", file=sys.stderr)
     errors = []
     for q in QUESTIONS:
         try:
@@ -1082,7 +1083,6 @@ def variables_for(a):
         v["fastrdp_mfa_keycloak_ca_src"] = (a.get("mfa_keycloak_ca", "") if _code_own_realm(a)
                                             else ROLE_DEFAULTS["fastrdp_mfa_keycloak_ca_src"])
     if a["install_method"] == "apt":
-        v["fastrdp_apt_channel"] = a["apt_channel"]
         v["fastrdp_apt_key_checksum"] = a.get("apt_key_checksum", "")
     if _web(a):
         v["fastrdp_web_oidc_issuer"] = a["web_oidc_issuer"]
@@ -1320,7 +1320,7 @@ def next_steps(a, inv_dir, vault_mode, password_file):
         lines.append("     (self-signed certificate: accept it once, or add /cert:tofu)")
     if a["install_method"] == "build":
         lines += ["", "Note: install method 'build' compiles FreeRDP and xrdp on the host (about 10-20 min",
-                  "on the first run). Once the APT repository is published, re-run with install_method=apt."]
+                  "on the first run). The APT repository saves that: re-run with install_method=apt."]
     if _web(a) and not a.get("web_passkeys"):
         lines += ["", "Keycloak: the web gateway accepts only sign-ins that Keycloak marks as MFA (acr=mfa).",
                   "  " + KEYCLOAK_MFA_WARNING,

@@ -38,14 +38,14 @@ broker/
   webgate/            fastrdp-webgate: Keycloak OIDC login -> one-time token -> Guacamole (Python)
   session/            systemd units, PAM stacks, session launchers (startwm.sh, session-plasma)
 debian/               Debian/Ubuntu packaging of fastrdp itself (docs/packaging.md)
-packaging/            vendored FreeRDP/xrdp packaging, CI helper scripts, APT repository (reprepro)
+packaging/            vendored FreeRDP/xrdp packaging, CI helper scripts
 ansible/              roles: common (site-wide defaults + checks) base identity gpu desktops tuning xrdp
                       gnome_rd plasma_krdp mfa_privacyidea broker freerdp_proxy web_gateway;
                       preflight.yml (read-only target checks)
 scripts/              fastrdp-setup (guided inventory generator) + tests
 tests/                (inventory and CI map: tests/README.md)
   ansible/            role templates rendered and parsed; site checks of role common
-  packaging/          fetch/build-key/CI/publish script tests, post-install checks
+  packaging/          fetch/build-key/CI script tests, post-install checks
   proxy-e2e/          real freerdp-proxy + module end-to-end tests (TLS, Kerberos NLA, smartcard/PKINIT)
   smoke/              checks for a deployed host
   perf/               rdpbench (headless benchmark client), perfload, proxy-overhead/compare scripts
@@ -78,8 +78,17 @@ packages bring the default configuration, the guide covers the join, desktops an
 services:
 
 ```sh
-curl -fsSLO https://linuxrrze.github.io/fast-rdp-server/fastrdp-archive-keyring.deb
-sudo apt install ./fastrdp-archive-keyring.deb && sudo apt update
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
+sudo tee /etc/apt/sources.list.d/fast-rdp-server.sources <<EOF
+Types: deb
+URIs: mirror+https://linuxrrze.github.io/deb-repos/fast-rdp-server/mirrors.txt
+Suites: $(. /etc/os-release; echo $VERSION_CODENAME)
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/deb-repos.asc
+EOF
+sudo apt update
 sudo apt install fastrdp-server
 sudo fastrdp-check-host --preflight
 ```
@@ -92,7 +101,7 @@ inventory needs only `fastrdp_realm` and `fastrdp_domain` plus what differs. The
 
 ```sh
 make test          # unit + protocol tests (broker, webgate, PAM, GPU report, setup), lint
-make test-all      # + build/CI/publish script tests, Ansible template rendering
+make test-all      # + build/CI script tests, Ansible template rendering
 make test-e2e test-e2e-nla test-e2e-smartcard   # real freerdp-proxy; FREERDP_PREFIX=/opt/fastrdp
 ```
 
@@ -118,12 +127,12 @@ What each test guards and where CI runs it: [tests/README.md](tests/README.md).
 | wlroots desktops (Sway, labwc, Wayfire) | implemented; launcher tested with all three on Xvfb (15 checks); full xrdp session to validate. Hyprland not supported (no X11 backend) |
 | Audio and microphone (PipeWire + `pipewire-module-xrdp`) | implemented; real clients to validate ([docs/audio.md](docs/audio.md)) |
 | xrdp hardware H.264 (FFmpeg: VA-API, NVENC, QSV) | patch for xrdp 0.10.8 (`patches/xrdp/`) in fastrdp's xrdp build; tested via libx264 through the same code path and the no-GPU fallback, in CI; real GPUs to validate |
-| Packaging | Debian/Ubuntu packages incl. vendored FreeRDP/xrdp, signed APT repository on GitHub Pages, live: `*-stable` = latest release tag, `*-testing` = latest `main` ([docs/packaging.md](docs/packaging.md)) |
+| Packaging | Debian/Ubuntu packages incl. vendored FreeRDP/xrdp, attached to the GitHub releases; signed APT repository: [deb-repos](https://github.com/linuxrrze/deb-repos) ([docs/packaging.md](docs/packaging.md)) |
 | Setup | guided assistant, read-only preflight, quick start ([docs/quickstart.md](docs/quickstart.md)); not yet run against a real target |
 
 ## License
 
 Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The vendored FreeRDP and
 xrdp packages link the distributions' GPL-licensed FFmpeg/x264 and are therefore
-distributed under GPL-3.0-or-later terms, with their corresponding source published
-next to the APT repository. Details: [docs/licensing.md](docs/licensing.md).
+distributed under GPL-3.0-or-later terms, with their corresponding source attached
+to the same GitHub release. Details: [docs/licensing.md](docs/licensing.md).

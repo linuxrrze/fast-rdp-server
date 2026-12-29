@@ -15,7 +15,6 @@ fastrdp_allow_groups: [rdp-users]
 # build = copy from this checkout and compile on the host (default)
 # apt   = install the fastrdp-* packages from the APT repository (docs/packaging.md)
 fastrdp_install_method: build
-# fastrdp_apt_channel: stable             # stable (release tags) | testing (main branch)
 # fastrdp_apt_key_checksum: "sha256:..."  # pin the repository key
 
 # ---------------------------------------------------------------- front-end

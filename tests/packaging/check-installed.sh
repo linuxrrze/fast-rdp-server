@@ -85,7 +85,6 @@ output_has "fastrdp-check-host reads the default ports" "^proxy=3389 xrdp=3390$"
 check "fastrdp-front-cert installed" test -x /usr/sbin/fastrdp-front-cert
 check "proxy unit creates a missing front certificate" \
     grep -qx 'ExecStartPre=-+/usr/sbin/fastrdp-front-cert --if-missing' /usr/lib/systemd/system/fastrdp-proxy.service
-check "archive key in /usr/share/keyrings" test -s /usr/share/keyrings/fast-rdp-server-archive-keyring.asc
 
 # TERMSRV keytab helpers (fastrdp-broker): packaged in /usr/sbin, settings in /etc/fastrdp
 for s in fastrdp-termsrv-check fastrdp-termsrv-keytab; do

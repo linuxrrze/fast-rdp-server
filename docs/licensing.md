@@ -54,10 +54,11 @@ assessment (2026-10-19), not legal advice.
      build and archives exactly the tree that is built: patched upstream source,
      `debian/` and build scripts. It adds the pristine upstream tarballs, the patch
      series and `SHA256SUMS`.
-   - `packaging/apt/publish.sh` publishes them at
-     <https://linuxrrze.github.io/fast-rdp-server/sources/> for every version in
-     the APT pool. It refuses to publish a vendored package without its source.
-   - Stable releases also attach the `.source.tar.xz` files to the GitHub release.
+   - The `release` job attaches the `.source.tar.xz` files to the GitHub release, next
+     to the `.deb`s. The APT repository ([packaging.md](packaging.md#apt-repository))
+     only has an index; apt downloads the packages from that same release.
+     `packaging/ci/check-release-files.sh` stops a release whose vendored packages lack
+     their source.
 2. **Copyright files** in the packages (`packaging/*/debian/copyright`,
    `debian/copyright`) list every license in the sources. They state the
    combined-work terms and where the source is.

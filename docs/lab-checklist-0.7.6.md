@@ -241,12 +241,11 @@ Next session (in this order; I, J and H first, then A and B):
 
 ## 2. Fixes of 0.7.5 / 0.7.6, packages of 0.7.12
 
-- [ ] **Manual setup with the packages** (0.7.12: default configuration, `fastrdp-server`,
-      `fastrdp-archive-keyring`; [manual-setup.md](manual-setup.md)), on a fresh
+- [ ] **Manual setup with the packages** (0.7.12: default configuration, `fastrdp-server`;
+      [manual-setup.md](manual-setup.md)), on a fresh
       Debian 13 or Ubuntu 26.04 VM without Ansible:
-      1. `fastrdp-archive-keyring.deb` from the repository's start page, `apt install
-         ./fastrdp-archive-keyring.deb`: `/etc/apt/sources.list.d/fast-rdp-server.sources`
-         names `<codename>-stable`; `apt update` verifies the signature.
+      1. Key and source of [deb-repos](https://github.com/linuxrrze/deb-repos) as in
+         section 2 of the guide; `apt update` verifies the signature.
       2. `fastrdp-check-host --preflight` (before and after the domain join): every line
          `ok` or an expected `warn`; note false alarms.
       3. `apt install fastrdp-server`: `fastrdp-defaults status` lists every file as
