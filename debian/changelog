@@ -1,3 +1,48 @@
+fast-rdp-server (0.7.17) unstable; urgency=high
+
+  * fastrdp-xrdp 0.10.8+xorgxrdp0.10.5-1: xrdp 0.10.8, a security release
+    (12 advisories, two of them complete fixes of 0.10.7). No
+    configuration changes.
+  * fastrdp-freerdp3 3.35.1-1: FreeRDP 3.35.1 (bug fixes; one security
+    advisory, GHSA-j42h-58pj-5pfj, is not public yet).
+  * APT repository: the packages are now in
+    https://github.com/linuxrrze/deb-repos. The project's own repository
+    gets no new versions (this one included), and there is no testing
+    channel any more. Hosts using it must switch: docs/packaging.md,
+    "Moving from the former repository"; the Ansible roles do it. Package
+    fastrdp-archive-keyring dropped.
+  * Check before upgrading: the broker now refuses to start with wrong
+    types or out-of-range values in broker.toml (a string where a list
+    belongs, otp_lengths, timeouts, port_range, desktop names), and the
+    webgate needs https for oidc.issuer and public_url (http only for
+    localhost).
+  * Broker: logins no longer wait for each other's push, PAM or directory
+    lookups. Records of ended GNOME and Plasma sessions are removed and
+    their ports freed (before, no port was left after 1000 users). Up to
+    3 failed privacyIDEA polls in a row are tolerated.
+  * Proxy and PAM module: connecting to the broker has a deadline too, so
+    a hung broker no longer blocks a proxy thread per connection; passwords
+    and tickets are really wiped from memory; a connection that fails
+    during the graphics set-up no longer starts a login (no MFA push).
+  * Webgate: socket timeout and a limit of 64 concurrent requests; sign out
+    also ends the approval sign-in. nginx limits requests per client
+    address (fastrdp_web_rate_per_minute and others); port 8090 accepts
+    only nginx and root on loopback.
+  * Keycloak set-up: a failed run could leave the fastrdp-mfa flow with
+    username and password only; now it leaves a flow that denies everybody.
+  * Ansible: failed PAM and proxy module builds are retried on the next
+    run; the TLS key is not shown with --diff. fastrdp-setup: --force
+    replaces all inventory files or none.
+  * fastrdp-xrdp: purge leaves files of other packages alone.
+  * Vendored packages carry their build time (+build<time>), so rebuilds
+    reach the hosts; release tags must match debian/changelog and be on
+    main.
+  * CI: a push to main publishes nothing; softprops/action-gh-release 3.1.1,
+    actionlint 1.7.12, ansible-lint 26.11.1, shellcheck 0.12. Tests: the web
+    approval tests no longer depend on the order of two logins.
+
+ -- Marcel Ritter <marcel@linux-ng.de>  Tue, 29 Dec 2026 16:41:50 +0100
+
 fast-rdp-server (0.7.16) unstable; urgency=medium
 
   * fastrdp-xrdp 0.10.7+xorgxrdp0.10.5-1: xrdp 0.10.7, a security release
