@@ -10,9 +10,9 @@
 # repository whose release tags and security advisories are checked; watch lists the
 # branches (development heads) the series is tried on.
 freerdp:
-  version: 3.35.0
-  url: https://github.com/FreeRDP/FreeRDP/releases/download/3.35.0/freerdp-3.35.0.tar.gz
-  sha256: 573106e98d0a5cc74d7321ac0966bc0a73a5e02f2c0acca72a2de30fbe39acb8
+  version: 3.35.1
+  url: https://github.com/FreeRDP/FreeRDP/releases/download/3.35.1/freerdp-3.35.1.tar.gz
+  sha256: c9d237918f6ddb0823710ecb9e1e4ff3a4ccf6d0125a444dbf4dac7f0f20fbdb
   patches: patches/freerdp/series
   repo: https://github.com/FreeRDP/FreeRDP
   watch: master

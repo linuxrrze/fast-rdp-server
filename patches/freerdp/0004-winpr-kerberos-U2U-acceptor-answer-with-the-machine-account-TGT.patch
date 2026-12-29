@@ -36,7 +36,7 @@ diff --git a/winpr/libwinpr/sspi/Kerberos/kerberos.c b/winpr/libwinpr/sspi/Kerbe
 index 185be43..4baa419 100644
 --- a/winpr/libwinpr/sspi/Kerberos/kerberos.c
 +++ b/winpr/libwinpr/sspi/Kerberos/kerberos.c
-@@ -1555,6 +1555,43 @@ cleanup:
+@@ -1570,6 +1570,43 @@ cleanup:
  	return ret;
  }
  
@@ -80,7 +80,7 @@ index 185be43..4baa419 100644
  WINPR_ATTR_NODISCARD
  static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, krb5_creds* creds)
  {
-@@ -1599,35 +1636,43 @@ static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, kr
+@@ -1614,35 +1651,43 @@ static BOOL retrieveSomeTgt(KRB_CREDENTIALS* credentials, const char* target, kr
  #endif
  
  	/*

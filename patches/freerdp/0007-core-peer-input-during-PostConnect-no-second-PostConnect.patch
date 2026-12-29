@@ -111,7 +111,7 @@ index 4632570..3f9f4ff 100644
  			break;
  
  			/* States that must not happen in server state machine */
-@@ -1508,6 +1527,13 @@ const char* freerdp_peer_os_minor_type_string(freerdp_peer* client)
+@@ -1514,6 +1533,13 @@ const char* freerdp_peer_os_minor_type_string(freerdp_peer* client)
  	return os_minor_type_to_string((UINT16)osMinorType);
  }
  

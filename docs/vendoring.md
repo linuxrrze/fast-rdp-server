@@ -9,7 +9,7 @@ and each vendored build can be dropped when its fixes reach the distributions.
 
 | Dependency | Version | Local patches | Installed to | Used by |
 |---|---|---|---|---|
-| FreeRDP | 3.35.0 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
+| FreeRDP | 3.35.1 | `patches/freerdp/`: PKCS#11 slot id fix (client-side smartcard logon); Remote Credential Guard: negotiation answer instead of a dropped connection, TSRemoteGuardCreds without `supplementalCreds` (server side); proxy: client context freed again (3.34.2 leak) | `/opt/fastrdp` (private) | `freerdp-proxy` + fastrdp module, `xfreerdp` and rdpbench (H.264), e2e tests |
 | xrdp | 0.10.8 | `patches/xrdp/`: FFmpeg H.264 encoder (VA-API, NVENC, QSV) | `/usr` (package), `/usr/local` (Ansible build) | X11 sessions |
 | xorgxrdp | 0.10.5 | none (built together with xrdp, with glamor) | Xorg module directory | X11 sessions |
 
@@ -316,3 +316,20 @@ SoftHSM directly. Not run here: `run_journald.sh` (needs root or user namespaces
 
 Not tested here: installing the packages and running them on a real host, and the
 Ansible build path on a real host. CI covers clean-container builds.
+
+2026-12-29, `3.35.1-1` (bug-fix release): the tarball's sha256 matches upstream's
+published checksum. 0004, 0005 and 0007 applied with offsets (15 and 6 lines) and were
+refreshed, line numbers only; `fetch.sh` now applies the series without offsets. None of
+the patched code is fixed upstream; the client context leak (`0011`) is unchanged.
+Upstream lists GHSA-j42h-58pj-5pfj as fixed; it was not public on this date, so whether
+fastrdp is affected is open. Changes on fastrdp's path: input functions hold a lock until
+their PDU is written and the disconnect waits for it, the client side sends every queued
+channel message per wake, drdynvc limits the number of open channels, the Kerberos realm
+lookup skips `domain_realm` for the default realm, WLog levels and filters reach loggers
+made earlier, a termination signal before a cleanup handler is registered is kept. A
+server keeps its own OS type in its settings; the client's is in the remote settings
+(the module reads neither).
+Tested here (Ubuntu 26.04 sandbox, no root; build deps extracted from .debs): the patched
+build with `BUILD_TESTING=ON`; FreeRDP's ctest 207/207; `run.sh` 130/130, `run_nla.sh`
+24/24, `run_smartcard.sh` 6/6 with p11-kit and with SoftHSM directly. Not run here:
+`run_journald.sh` (needs root or user namespaces), the package build, a real host.
