@@ -123,6 +123,13 @@ class _ApprovalHarness(_BrokerHarness):
         """A login waiting in the broker (TLS, client address ADDR unless given)."""
         return asyncio.create_task(self.login(**{"client_address": ADDR, **kw}))
 
+    async def start_two(self):
+        """Two waiting logins, from ADDR and then OTHER_ADDR: the second starts once the
+        first is pending, so their order is fixed."""
+        first = self.start()
+        await self.wait_pending()
+        return first, self.start(client_address=OTHER_ADDR)
+
     def pending_op(self, user="alice", **extra):
         return request(self.cfg.broker.socket, {"op": "mfa_pending", "user": user, **extra})
 
@@ -250,8 +257,7 @@ class WebApprovalTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.decide(rid, user="eve"), self.refused_decision("approval_unknown"))
 
     async def test_two_pending_refused_with_single_pending(self):
-        first = self.start()
-        second = self.start(client_address=OTHER_ADDR)
+        first, second = await self.start_two()
         ids = await self.wait_pending(2)
         reply = await self.pending_op()
         self.assertEqual([p["single_pending_conflict"] for p in reply["pending"]], [True, True])
@@ -270,8 +276,7 @@ class WebApprovalTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         """The user came with the id from its own waiting screen's QR code (webgate
         ?login=<id>): that login is approved, the other one (somebody else's with the
         same password?) stays pending and can still be denied."""
-        first = self.start()
-        second = self.start(client_address=OTHER_ADDR)
+        first, second = await self.start_two()
         ids = await self.wait_pending(2)
         self.assertEqual(await self.decide(ids[1], bound=False), self.refused_decision("approval_conflict"))
         with self.assertLogs("fastrdp.broker", "INFO") as logs:
@@ -303,8 +308,7 @@ class WebApprovalTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
         await eves
 
     async def test_bound_relaxes_nothing_else(self):
-        first = self.start()
-        second = self.start(client_address=OTHER_ADDR)
+        first, second = await self.start_two()
         ids = await self.wait_pending(2)
         created = self.broker.mfa.approvals.pending[ids[0]].created_wall
         # another user's id looks unknown, bound or not
@@ -324,7 +328,7 @@ class WebApprovalTests(_ApprovalHarness, unittest.IsolatedAsyncioTestCase):
 
     async def test_two_pending_allowed_without_single_pending(self):
         self.mfa_cfg.web_approval_single_pending = False
-        first, second = self.start(), self.start(client_address=OTHER_ADDR)
+        first, second = await self.start_two()
         ids = await self.wait_pending(2)
         self.assertFalse((await self.pending_op())["pending"][0]["single_pending_conflict"])
         for rid, others in zip(ids, (1, 0)):
