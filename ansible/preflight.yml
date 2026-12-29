@@ -1246,7 +1246,7 @@
           openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null || echo "WARN certificate expires within 30 days"
           san=$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null)
           # exact name, or a wildcard for its parent domain
-          tr ',' '\n' <<<"$san" | sed 's/^ *//' | grep -qixF -e "DNS:$fqdn" -e "DNS:*.${fqdn#*.}" \
+          tr ',' '\n' <<<"$san" | sed 's/^ *//' | grep -ixF -e "DNS:$fqdn" -e "DNS:*.${fqdn#*.}" >/dev/null \
               || echo "ERR certificate has no subjectAltName DNS:$fqdn"
           [ "$(openssl x509 -in "$cert" -noout -pubkey)" = "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ] \
               || echo "ERR key does not match the certificate"
