@@ -10,7 +10,7 @@ scripts/fastrdp-setup   ->  make preflight  ->  make deploy  ->  smoke test + fi
 ```
 
 Without Ansible: [manual-setup.md](manual-setup.md) sets up a single host from the
-packages (`apt install fastrdp-server` brings the default configuration); the playbook
+packages ([install with apt](../README.md#install-with-apt)); the playbook
 remains the tested path for fleets.
 
 **Admin machine:** `ansible-core` (2.16 or newer, it includes `ansible-vault`),

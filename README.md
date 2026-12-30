@@ -18,7 +18,7 @@ A Windows-RDS-style terminal server for Linux, built from maintained parts:
     in X11 sessions.
   - VirtualGL on NVIDIA.
 
-**Start here:** [docs/quickstart.md](docs/quickstart.md) (guided setup, preflight,
+**Install:** [with apt](#install-with-apt) (Debian 13, Ubuntu 26.04) · **Start here:** [docs/quickstart.md](docs/quickstart.md) (guided setup, preflight,
 first connection), without Ansible: [docs/manual-setup.md](docs/manual-setup.md) ·
 Back-ends: [docs/backends/](docs/backends/README.md) · Tests: [tests/README.md](tests/README.md)
 
@@ -59,6 +59,52 @@ patches/freerdp/      PKCS#11 slot id fix for client-side smartcard logon
 patches/krb5/         MIT SPNEGO mechListMIC fix (reference only, krb5 is not vendored)
 ```
 
+## Install with apt
+
+Packages for **Debian 13** (`trixie`) and **Ubuntu 26.04** (`resolute`), amd64, are in the
+signed APT repository [linuxrrze/deb-repos](https://github.com/linuxrrze/deb-repos).
+
+1. Get the repository key:
+
+   ```sh
+   sudo apt-get update
+   sudo apt-get install ca-certificates curl gnupg
+   sudo install -d -m 0755 /etc/apt/keyrings
+   sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
+   gpg --show-keys /etc/apt/keyrings/deb-repos.asc
+   ```
+
+   The fingerprint must be `0D5C 3467 BA67 E221 D6E5  979F 6FD2 1624 8732 A014`.
+
+2. Add the repository (the suite is the codename of your release):
+
+   ```sh
+   sudo tee /etc/apt/sources.list.d/fast-rdp-server.sources <<EOF
+   Types: deb
+   URIs: mirror+https://linuxrrze.github.io/deb-repos/fast-rdp-server/mirrors.txt
+   Suites: $(. /etc/os-release; echo $VERSION_CODENAME)
+   Components: main
+   Architectures: amd64
+   Signed-By: /etc/apt/keyrings/deb-repos.asc
+   EOF
+   ```
+
+3. Install:
+
+   ```sh
+   sudo apt-get update
+   sudo apt-get install fastrdp-server       # the complete terminal server
+   sudo apt-get install fastrdp-webgate      # optional: browser access
+   sudo fastrdp-check-host --preflight
+   ```
+
+The packages bring the default configuration. The domain join, desktops, certificate and
+starting the services are in [docs/manual-setup.md](docs/manual-setup.md).
+
+New releases arrive with the normal `apt-get upgrade`, about 3 hours after they are
+published. Hosts that still use the project's former own repository (up to 0.7.16) get no
+more updates until they [switch](docs/packaging.md#moving-from-the-former-repository).
+
 ## Deploy
 
 Target: Ubuntu 26.04 or Debian 13, joined to Samba AD / FreeIPA (or a keytab
@@ -73,25 +119,8 @@ sudo tests/smoke/check-host.sh alice                         # on the host
 xfreerdp3 /v:rdp1.lab.example.com /u:alice /d:LAB.EXAMPLE.COM /sec:nla /gfx:avc444
 ```
 
-Without Ansible, on a single host ([docs/manual-setup.md](docs/manual-setup.md)): the
-packages bring the default configuration, the guide covers the join, desktops and
-services:
-
-```sh
-sudo install -d -m 0755 /etc/apt/keyrings
-sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
-sudo tee /etc/apt/sources.list.d/fast-rdp-server.sources <<EOF
-Types: deb
-URIs: mirror+https://linuxrrze.github.io/deb-repos/fast-rdp-server/mirrors.txt
-Suites: $(. /etc/os-release; echo $VERSION_CODENAME)
-Components: main
-Architectures: amd64
-Signed-By: /etc/apt/keyrings/deb-repos.asc
-EOF
-sudo apt update
-sudo apt install fastrdp-server
-sudo fastrdp-check-host --preflight
-```
+Without Ansible, on a single host: [install the packages](#install-with-apt), then follow
+[docs/manual-setup.md](docs/manual-setup.md).
 
 Every role variable has a default (site-wide ones in `ansible/roles/common`); an
 inventory needs only `fastrdp_realm` and `fastrdp_domain` plus what differs. The

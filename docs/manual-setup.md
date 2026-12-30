@@ -12,7 +12,7 @@ the desktops, a real certificate and starting the services.
 | Step | What you do | Role it mirrors |
 |---|---|---|
 | [1 Prerequisites](#1-prerequisites) | `fastrdp-check-host --preflight` | `ansible/preflight.yml` |
-| [2 Packages](#2-packages) | keyring package, `apt install fastrdp-server` | `roles/base`, package tasks of all roles |
+| [2 Packages](#2-packages) | APT repository, `apt install fastrdp-server` | `roles/base`, package tasks of all roles |
 | [3 Kerberos, SSSD, domain join](#3-kerberos-sssd-domain-join) | `krb5.conf`, join, `sssd.conf`, TERMSRV keytab | `roles/identity` |
 | [4 Front TLS certificate](#4-front-tls-certificate) | production: your CA certificate | `roles/base` (certificate tasks) |
 | [5 Firewall and kernel settings](#5-firewall-and-kernel-settings) | check; your inbound policy for 3389 | `roles/base` |
@@ -124,7 +124,7 @@ The packages come from the APT repository
 (`0D5C 3467 BA67 E221 D6E5  979F 6FD2 1624 8732 A014`):
 
 ```sh
-apt install curl
+apt install ca-certificates curl gnupg
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
 gpg --show-keys /etc/apt/keyrings/deb-repos.asc
