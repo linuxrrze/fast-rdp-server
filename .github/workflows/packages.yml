@@ -52,7 +52,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git make gcc libc6-dev pkgconf libpam0g-dev libpam-modules \
             libcjson-dev python3 python3-venv python3-cryptography \
-            dpkg-dev curl patch xz-utils nodejs
+            dpkg-dev curl patch xz-utils gnupg nodejs
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
