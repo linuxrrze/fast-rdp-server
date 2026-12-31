@@ -249,10 +249,12 @@ The packages are in [linuxrrze/deb-repos](https://github.com/linuxrrze/deb-repos
 <https://linuxrrze.github.io/deb-repos/fast-rdp-server/>. This repository neither builds
 nor signs an APT repository and has no signing key:
 
-- deb-repos' workflow looks for new releases every 3 hours, downloads each new `.deb`
-  once, checks it against the SHA-256 GitHub gives for the release file, and adds it to a
-  signed index. For a release that must be out at once, run its workflow *Update
-  repositories* by hand.
+- deb-repos' workflow downloads each new `.deb` once, checks it against the SHA-256
+  GitHub gives for the release file, and adds it to a signed index. The release job starts
+  it with the secret `DEB_REPOS_TOKEN`, a fine-grained token for `linuxrrze/deb-repos` with
+  only the permission *Actions: read and write*. Without it, or once it has expired, the
+  job only warns: deb-repos also looks for new releases itself every 3 hours, and its
+  workflow *Update repositories* can be run by hand.
 - One suite per distribution release, component `main`, architecture `amd64`: `trixie`
   (the `.deb13` files) and `resolute` (`.ubuntu26.04`). The binaries are linked against
   that release's libraries and cannot be shared. The last 5 versions of each package are
